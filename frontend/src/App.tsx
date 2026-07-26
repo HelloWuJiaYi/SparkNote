@@ -56,6 +56,81 @@ function TimeLine({ left, right }: { left?: string | null; right?: string | null
   );
 }
 
+type DragState = {
+  id: string;
+  insertIndex: number | null;
+  height: number;
+};
+
+function dropIndexFromPointer(event: React.DragEvent<HTMLElement>, draggedId: string) {
+  const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-sortable-id]'))
+    .filter(item => item.dataset.sortableId !== draggedId);
+  const nextIndex = items.findIndex(item => {
+    const rect = item.getBoundingClientRect();
+    return event.clientY < rect.top + rect.height / 2;
+  });
+  return nextIndex < 0 ? items.length : nextIndex;
+}
+
+function constrainDropIndex<T extends { id: string; is_pinned: boolean }>(rows: T[], draggedId: string, insertIndex: number) {
+  const dragged = rows.find(row => row.id === draggedId);
+  if (!dragged) return insertIndex;
+  const remaining = rows.filter(row => row.id !== draggedId);
+  const pinnedCount = remaining.filter(row => row.is_pinned).length;
+  return dragged.is_pinned
+    ? Math.min(insertIndex, pinnedCount)
+    : Math.max(insertIndex, pinnedCount);
+}
+
+function reorderAtIndex<T extends { id: string }>(rows: T[], draggedId: string, insertIndex: number) {
+  const fromIndex = rows.findIndex(row => row.id === draggedId);
+  if (fromIndex < 0) return rows;
+  const next = [...rows];
+  const [dragged] = next.splice(fromIndex, 1);
+  next.splice(Math.max(0, Math.min(insertIndex, next.length)), 0, dragged);
+  return next;
+}
+
+function DragPlaceholder({ height, kind }: { height: number; kind: 'folder' | 'note' }) {
+  return (
+    <div
+      className="drag-placeholder"
+      style={{ height }}
+      data-drag-placeholder={kind}
+      aria-hidden="true"
+    >
+      <span>{kind === 'folder' ? '文件夹将移动到这里' : '笔记将移动到这里'}</span>
+    </div>
+  );
+}
+
+function renderSortableRows<T extends { id: string }>(
+  rows: T[],
+  drag: DragState | null,
+  kind: 'folder' | 'note',
+  renderRow: (row: T, index: number, dragging: boolean) => React.ReactElement
+) {
+  if (!drag) return rows.map((row, index) => renderRow(row, index, false));
+  if (drag.insertIndex === null) {
+    return rows.map((row, index) => renderRow(row, index, row.id === drag.id));
+  }
+
+  const rendered: React.ReactNode[] = [];
+  let availableIndex = 0;
+  rows.forEach((row, index) => {
+    const dragging = row.id === drag.id;
+    if (!dragging && drag.insertIndex === availableIndex) {
+      rendered.push(<DragPlaceholder key={`${kind}-drag-placeholder`} height={drag.height} kind={kind} />);
+    }
+    rendered.push(renderRow(row, index, dragging));
+    if (!dragging) availableIndex += 1;
+  });
+  if (drag.insertIndex >= availableIndex) {
+    rendered.push(<DragPlaceholder key={`${kind}-drag-placeholder`} height={drag.height} kind={kind} />);
+  }
+  return rendered;
+}
+
 
 function MenuButton({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -134,8 +209,10 @@ function FolderItem({
   onHardDelete,
   onRename,
   onDragStart,
+  onDragEnd,
   onDragOver,
-  onDrop
+  onDrop,
+  dragging
 }: {
   folder: Folder;
   active: boolean;
@@ -146,17 +223,21 @@ function FolderItem({
   onRestore?: () => void;
   onHardDelete?: () => void;
   onRename: () => void;
-  onDragStart?: () => void;
+  onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDragEnd?: () => void;
   onDragOver?: (e: React.DragEvent) => void;
   onDrop?: () => void;
+  dragging?: boolean;
 }) {
   const draggable = !trash;
   return (
     <div
-      className={classNames('sidebar-list-item folder-item', active && 'active', draggable && 'draggable')}
+      className={classNames('sidebar-list-item folder-item', active && 'active', draggable && 'draggable', dragging && 'dragging-source')}
       onClick={onSelect}
       draggable={draggable}
+      data-sortable-id={draggable ? folder.id : undefined}
       onDragStart={draggable ? onDragStart : undefined}
+      onDragEnd={draggable ? onDragEnd : undefined}
       onDragOver={draggable ? onDragOver : undefined}
       onDrop={draggable ? onDrop : undefined}
     >
@@ -191,8 +272,10 @@ function NoteItem({
   onRestore,
   onHardDelete,
   onDragStart,
+  onDragEnd,
   onDragOver,
-  onDrop
+  onDrop,
+  dragging
 }: {
   note: Note;
   active: boolean;
@@ -203,18 +286,22 @@ function NoteItem({
   onDelete?: () => void;
   onRestore?: () => void;
   onHardDelete?: () => void;
-  onDragStart?: () => void;
+  onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDragEnd?: () => void;
   onDragOver?: (e: React.DragEvent) => void;
   onDrop?: () => void;
+  dragging?: boolean;
 }) {
   const draggable = !trash && !search;
   const hasMenu = Boolean((!trash && (onPin || onDelete)) || (trash && (onRestore || onHardDelete)));
   return (
     <div
-      className={classNames('sidebar-list-item note-item', active && 'active', draggable && 'draggable')}
+      className={classNames('sidebar-list-item note-item', active && 'active', draggable && 'draggable', dragging && 'dragging-source')}
       onClick={onSelect}
       draggable={draggable}
+      data-sortable-id={draggable ? note.id : undefined}
       onDragStart={draggable ? onDragStart : undefined}
+      onDragEnd={draggable ? onDragEnd : undefined}
       onDragOver={draggable ? onDragOver : undefined}
       onDrop={draggable ? onDrop : undefined}
     >
@@ -544,17 +631,6 @@ function NoteEditor({ note, folders, colorTags, textTags, readonly, emptyTitle =
   );
 }
 
-function reorderIds<T extends { id: string }>(rows: T[], fromId: string, toId: string) {
-  if (!fromId || !toId || fromId === toId) return rows.map(r => r.id);
-  const next = [...rows];
-  const fromIndex = next.findIndex(r => r.id === fromId);
-  const toIndex = next.findIndex(r => r.id === toId);
-  if (fromIndex < 0 || toIndex < 0) return rows.map(r => r.id);
-  const [moved] = next.splice(fromIndex, 1);
-  next.splice(toIndex, 0, moved);
-  return next.map(r => r.id);
-}
-
 function noteListRow(note: Note): Note {
   return { ...note, content: '' };
 }
@@ -580,8 +656,8 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editFolder, setEditFolder] = useState<Folder | null>(null);
   const [deleteFolder, setDeleteFolder] = useState<Folder | null>(null);
-  const [dragFolderId, setDragFolderId] = useState('');
-  const [dragNoteId, setDragNoteId] = useState('');
+  const [folderDrag, setFolderDrag] = useState<DragState | null>(null);
+  const [noteDrag, setNoteDrag] = useState<DragState | null>(null);
   const [lastNormalFolderId, setLastNormalFolderId] = useState('');
   const [folderColumnCollapsed, setFolderColumnCollapsed] = useState(() => localStorage.getItem('sparknote:folder-column-collapsed') === 'true');
   const [noteColumnCollapsed, setNoteColumnCollapsed] = useState(() => localStorage.getItem('sparknote:note-column-collapsed') === 'true');
@@ -805,19 +881,60 @@ export function App() {
     });
   };
 
-  const handleFolderDrop = async (targetId: string) => {
-    const ids = reorderIds(folders, dragFolderId, targetId);
-    setDragFolderId('');
-    try { await api.reorderFolders(ids); await loadBootstrap(); setStatus({ kind: 'ok', text: '文件夹顺序已更新' }); }
-    catch (e) { setStatus({ kind: 'error', text: (e as Error).message }); }
+  const handleFolderDragStart = (event: React.DragEvent<HTMLDivElement>, id: string) => {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', `folder:${id}`);
+    setFolderDrag({ id, insertIndex: null, height: event.currentTarget.getBoundingClientRect().height });
   };
 
-  const handleNoteDrop = async (targetId: string) => {
-    if (!selectedFolderId) return;
-    const ids = reorderIds(notes, dragNoteId, targetId);
-    setDragNoteId('');
+  const handleFolderDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!folderDrag) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const insertIndex = constrainDropIndex(folders, folderDrag.id, dropIndexFromPointer(event, folderDrag.id));
+    setFolderDrag(current => current && current.insertIndex !== insertIndex ? { ...current, insertIndex } : current);
+  };
+
+  const handleFolderDrop = async () => {
+    if (!folderDrag) return;
+    const currentIndex = folders.findIndex(folder => folder.id === folderDrag.id);
+    const nextFolders = reorderAtIndex(folders, folderDrag.id, folderDrag.insertIndex ?? currentIndex);
+    const ids = nextFolders.map(folder => folder.id);
+    setFolders(nextFolders);
+    setFolderDrag(null);
+    try { await api.reorderFolders(ids); await loadBootstrap(); setStatus({ kind: 'ok', text: '文件夹顺序已更新' }); }
+    catch (e) {
+      await loadBootstrap().catch(() => undefined);
+      setStatus({ kind: 'error', text: (e as Error).message });
+    }
+  };
+
+  const handleNoteDragStart = (event: React.DragEvent<HTMLDivElement>, id: string) => {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', `note:${id}`);
+    setNoteDrag({ id, insertIndex: null, height: event.currentTarget.getBoundingClientRect().height });
+  };
+
+  const handleNoteDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!noteDrag) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const insertIndex = constrainDropIndex(notes, noteDrag.id, dropIndexFromPointer(event, noteDrag.id));
+    setNoteDrag(current => current && current.insertIndex !== insertIndex ? { ...current, insertIndex } : current);
+  };
+
+  const handleNoteDrop = async () => {
+    if (!selectedFolderId || !noteDrag) return;
+    const currentIndex = notes.findIndex(note => note.id === noteDrag.id);
+    const nextNotes = reorderAtIndex(notes, noteDrag.id, noteDrag.insertIndex ?? currentIndex);
+    const ids = nextNotes.map(note => note.id);
+    setNotes(nextNotes);
+    setNoteDrag(null);
     try { await api.reorderNotes(selectedFolderId, ids); await loadNotes(selectedFolderId); setStatus({ kind: 'ok', text: '笔记顺序已更新' }); }
-    catch (e) { setStatus({ kind: 'error', text: (e as Error).message }); }
+    catch (e) {
+      await loadNotes(selectedFolderId).catch(() => undefined);
+      setStatus({ kind: 'error', text: (e as Error).message });
+    }
   };
 
   const currentListTitle = mode === 'trash' ? '回收站' : selectedFolder?.name || '笔记';
@@ -859,7 +976,14 @@ export function App() {
           </div>
         </div>
 
-        <div className="folder-list">
+        <div
+          className={classNames('folder-list', folderDrag && 'sorting')}
+          onDragOver={handleFolderDragOver}
+          onDrop={event => {
+            event.preventDefault();
+            void handleFolderDrop();
+          }}
+        >
           {mode === 'search' ? (
             <>
               <div className="search-filter-panel">
@@ -884,7 +1008,7 @@ export function App() {
               {deletedFolders.length === 0 ? <p className="side-empty">暂无已删除文件夹</p> : deletedFolders.map(folder => <FolderItem key={folder.id} folder={folder} active={selectedFolderId === folder.id} trash onSelect={() => { setSelectedFolderId(folder.id); setSelectedNote(null); }} onPin={() => {}} onDelete={() => {}} onRename={() => {}} onRestore={async () => { await api.restoreFolder(folder.id); setSelectedFolderId(''); setSelectedNote(null); await reloadAll(); setStatus({ kind: 'ok', text: '文件夹已还原' }); }} onHardDelete={async () => { if (confirm('彻底删除文件夹及其已删除笔记？')) { await api.hardDeleteFolder(folder.id); setSelectedFolderId(''); setSelectedNote(null); await reloadAll(); setStatus({ kind: 'ok', text: '文件夹已彻底删除' }); } }} />)}
             </>
           ) : (
-            folders.map(folder => <FolderItem key={folder.id} folder={folder} active={selectedFolderId === folder.id} onSelect={() => { setMode('normal'); setLastNormalFolderId(folder.id); setSelectedFolderId(folder.id); }} onPin={async () => { await api.pinFolder(folder.id, !folder.is_pinned); await reloadAll(); }} onDelete={() => setDeleteFolder(folder)} onRename={() => setEditFolder(folder)} onDragStart={() => setDragFolderId(folder.id)} onDragOver={e => e.preventDefault()} onDrop={() => handleFolderDrop(folder.id)} />)
+            renderSortableRows(folders, folderDrag, 'folder', (folder, _index, dragging) => <FolderItem key={folder.id} folder={folder} active={selectedFolderId === folder.id} onSelect={() => { setMode('normal'); setLastNormalFolderId(folder.id); setSelectedFolderId(folder.id); }} onPin={async () => { await api.pinFolder(folder.id, !folder.is_pinned); await reloadAll(); }} onDelete={() => setDeleteFolder(folder)} onRename={() => setEditFolder(folder)} onDragStart={event => handleFolderDragStart(event, folder.id)} onDragEnd={() => setFolderDrag(null)} dragging={dragging} />)
           )}
         </div>
 
@@ -927,7 +1051,7 @@ export function App() {
       return <aside id="note-column" className="note-column"><div className="panel-head"><h2>已删除笔记</h2><div className="panel-head-actions"><button className="secondary-btn compact-btn" onClick={returnToNotes}>返回笔记</button>{collapseButton}</div></div><div className="note-list">{list.map(note => <NoteItem key={note.id} note={note} active={selectedNote?.id === note.id} trash onSelect={() => selectNote(note.id)} onRestore={async () => { await api.restoreNote(note.id); await reloadAll(); setSelectedNote(null); setStatus({ kind: 'ok', text: '笔记已还原' }); }} onHardDelete={async () => { if (confirm('彻底删除笔记？如果图片没有被其他未删除笔记引用，也会删除图片文件。')) { await api.hardDeleteNote(note.id); await reloadAll(); setSelectedNote(null); setStatus({ kind: 'ok', text: '笔记已彻底删除' }); } }} />)}{list.length === 0 && <div className="empty-list">回收站中没有笔记。</div>}</div></aside>;
     }
 
-    return <aside id="note-column" className="note-column"><div className="panel-head"><h2>{currentListTitle}</h2><div className="panel-head-actions"><button className="icon-btn strong" title="新建笔记" aria-label="新建笔记" onClick={createNote}><Plus size={17} /></button>{collapseButton}</div></div><div className="note-list">{notes.map(note => <NoteItem key={note.id} note={note} active={selectedNote?.id === note.id} onSelect={() => selectNote(note.id)} onPin={async () => { const saved = await api.pinNote(note.id, !note.is_pinned); onNoteSaved(saved); await loadNotes(); }} onDelete={() => deleteNote(note)} onDragStart={() => setDragNoteId(note.id)} onDragOver={e => e.preventDefault()} onDrop={() => handleNoteDrop(note.id)} />)}{notes.length === 0 && <div className="empty-list">这个文件夹还没有笔记。</div>}</div></aside>;
+    return <aside id="note-column" className="note-column"><div className="panel-head"><h2>{currentListTitle}</h2><div className="panel-head-actions"><button className="icon-btn strong" title="新建笔记" aria-label="新建笔记" onClick={createNote}><Plus size={17} /></button>{collapseButton}</div></div><div className={classNames('note-list', noteDrag && 'sorting')} onDragOver={handleNoteDragOver} onDrop={event => { event.preventDefault(); void handleNoteDrop(); }}>{renderSortableRows(notes, noteDrag, 'note', (note, _index, dragging) => <NoteItem key={note.id} note={note} active={selectedNote?.id === note.id} onSelect={() => selectNote(note.id)} onPin={async () => { const saved = await api.pinNote(note.id, !note.is_pinned); onNoteSaved(saved); await loadNotes(); }} onDelete={() => deleteNote(note)} onDragStart={event => handleNoteDragStart(event, note.id)} onDragEnd={() => setNoteDrag(null)} dragging={dragging} />)}{notes.length === 0 && <div className="empty-list">这个文件夹还没有笔记。</div>}</div></aside>;
   };
 
   return (
