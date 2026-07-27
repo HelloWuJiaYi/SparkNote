@@ -134,7 +134,7 @@ cd sparknote
 mkdir -p data/backups uploads/images logs
 
 npm ci --prefix backend
-npm ci --prefix frontend
+npm ci --prefix frontend --include=optional
 npm run build
 ```
 
@@ -239,7 +239,7 @@ cd /var/www/tool/sparknote
 
 git pull --ff-only
 npm ci --prefix backend
-npm ci --prefix frontend
+npm ci --prefix frontend --include=optional
 npm run build
 pm2 restart sparknote --update-env
 ```

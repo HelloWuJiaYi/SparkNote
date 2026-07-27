@@ -7,10 +7,10 @@ cd "$ROOT"
 mkdir -p data/backups uploads/images logs
 
 echo "Installing backend dependencies..."
-npm install --prefix backend
+npm ci --prefix backend
 
 echo "Installing frontend dependencies..."
-npm install --prefix frontend
+npm ci --prefix frontend --include=optional
 
 echo "Building frontend..."
 npm run build --prefix frontend
