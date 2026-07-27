@@ -29,7 +29,7 @@ const MilkdownEditor = React.lazy(() =>
 
 function StatusCenter({ status }: { status: StatusState }) {
   return (
-    <div className={classNames('status-center', `status-${status.kind}`)}>
+    <div className={classNames('status-center', `status-${status.kind}`)} role="status" aria-live="polite">
       <div className="status-light" aria-hidden="true" />
       <div className="status-message">{status.text}</div>
     </div>
@@ -495,7 +495,7 @@ function SettingsModal({ colorTags, onClose, onReload, setStatus }: { colorTags:
   );
 }
 
-function NoteEditor({ note, folders, colorTags, textTags, readonly, emptyTitle = 'SparkNote', emptyText = '选择或新建一篇笔记，开始记录。', onSaved, setStatus }: { note: Note | null; folders: Folder[]; colorTags: ColorTag[]; textTags: TextTag[]; readonly?: boolean; emptyTitle?: string; emptyText?: string; onSaved: (note: Note) => void; setStatus: (s: StatusState) => void }) {
+function NoteEditor({ note, folders, colorTags, textTags, status, readonly, emptyTitle = 'SparkNote', emptyText = '选择或新建一篇笔记，开始记录。', onSaved, setStatus }: { note: Note | null; folders: Folder[]; colorTags: ColorTag[]; textTags: TextTag[]; status: StatusState; readonly?: boolean; emptyTitle?: string; emptyText?: string; onSaved: (note: Note) => void; setStatus: (s: StatusState) => void }) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [revision, setRevision] = useState(1);
@@ -507,6 +507,10 @@ function NoteEditor({ note, folders, colorTags, textTags, readonly, emptyTitle =
 
   useLayoutEffect(() => {
     if (!note) {
+      setTitle('');
+      setContent('');
+      setRevision(1);
+      setDirty(false);
       setEditorNoteId(null);
       return;
     }
@@ -549,10 +553,6 @@ function NoteEditor({ note, folders, colorTags, textTags, readonly, emptyTitle =
     return () => { if (saveTimer.current) window.clearTimeout(saveTimer.current); };
   }, [title, content, dirty, note?.id, readonly]);
 
-  if (!note) {
-    return <div className="empty-editor"><h2>{emptyTitle}</h2><p>{emptyText}</p></div>;
-  }
-
   const uploadImage = async (file: File) => {
     try {
       setStatus({ kind: 'busy', text: '上传中…' });
@@ -582,6 +582,7 @@ function NoteEditor({ note, folders, colorTags, textTags, readonly, emptyTitle =
   };
 
   const saveMeta = async (payload: { title?: string; folder_id?: string; color_tag_ids: string[]; text_tag_ids: string[] }) => {
+    if (!note) return;
     try {
       const saved = await api.updateNote(note.id, { title: payload.title, folder_id: payload.folder_id, color_tag_ids: payload.color_tag_ids, text_tag_ids: payload.text_tag_ids, revision });
       setTitle(saved.title || ''); setRevision(saved.revision); onSaved(saved); setMetaOpen(false); setStatus({ kind: 'ok', text: '笔记信息已保存' });
@@ -591,42 +592,52 @@ function NoteEditor({ note, folders, colorTags, textTags, readonly, emptyTitle =
   return (
     <div className="editor">
       <div className="editor-titlebar">
-        <input value={title} disabled={readonly} placeholder="未命名" onChange={e => { setTitle(e.target.value); setDirty(true); }} />
+        <input value={note ? title : ''} disabled={readonly || !note} placeholder={note ? '未命名' : '暂无笔记'} onChange={e => { setTitle(e.target.value); setDirty(true); }} />
         <div className="title-actions">
-          {!readonly && <button className="secondary-btn" onClick={() => setMetaOpen(true)}>标签 / 移动</button>}
+          {!readonly && <button className="secondary-btn" disabled={!note} onClick={() => setMetaOpen(true)}>标签 / 移动</button>}
         </div>
       </div>
 
       <div className="meta-bar">
         <div className="meta-left">
-          <span className="meta-date">更新 {absoluteTime(note.updated_at)}</span>
-          <TagBadges textTags={note.text_tags} colorTags={note.color_tags} compact />
+          <span className="meta-date">{note ? `更新 ${absoluteTime(note.updated_at)}` : '尚未选择笔记'}</span>
+          {note && <TagBadges textTags={note.text_tags} colorTags={note.color_tags} compact />}
         </div>
         <div className="meta-actions">
-          {!readonly && <label className="mini-action"><FileInput size={15} />导入<input type="file" accept=".md,.markdown,text/markdown,text/plain" onChange={e => importMd(e.target.files?.[0])} hidden /></label>}
-          <button className="mini-action" onClick={() => downloadUrl(`/api/notes/${note.id}/export.md`)}><FileDown size={15} />导出</button>
+          <StatusCenter status={status} />
+          {!readonly && (
+            <label className={classNames('mini-action', !note && 'disabled')} aria-disabled={!note}>
+              <FileInput size={15} />导入
+              {note && <input type="file" accept=".md,.markdown,text/markdown,text/plain" onChange={e => importMd(e.target.files?.[0])} hidden />}
+            </label>
+          )}
+          <button className="mini-action" disabled={!note} onClick={() => note && downloadUrl(`/api/notes/${note.id}/export.md`)}><FileDown size={15} />导出</button>
         </div>
       </div>
 
       <div className="editor-body">
-        <React.Suspense fallback={null}>
-          {editorNoteId === note.id && (
-            <MilkdownEditor
-              key={`${editorNoteId}:${editorResetKey}`}
-              markdown={content}
-              readonly={readonly}
-              onUploadImage={uploadImage}
-              onChange={next => {
-                if (next === content) return;
-                setContent(next);
-                setDirty(true);
-              }}
-            />
-          )}
-        </React.Suspense>
+        {note ? (
+          <React.Suspense fallback={null}>
+            {editorNoteId === note.id && (
+              <MilkdownEditor
+                key={`${editorNoteId}:${editorResetKey}`}
+                markdown={content}
+                readonly={readonly}
+                onUploadImage={uploadImage}
+                onChange={next => {
+                  if (next === content) return;
+                  setContent(next);
+                  setDirty(true);
+                }}
+              />
+            )}
+          </React.Suspense>
+        ) : (
+          <div className="empty-editor"><h2>{emptyTitle}</h2><p>{emptyText}</p></div>
+        )}
       </div>
 
-      {metaOpen && <SelectorModal title="笔记信息" note={note} folders={folders} colorTags={colorTags} textTags={textTags} onClose={() => setMetaOpen(false)} onSave={saveMeta} />}
+      {metaOpen && note && <SelectorModal title="笔记信息" note={note} folders={folders} colorTags={colorTags} textTags={textTags} onClose={() => setMetaOpen(false)} onSave={saveMeta} />}
     </div>
   );
 }
@@ -962,7 +973,6 @@ export function App() {
         <div className="app-brand">
           <strong>SparkNote</strong>
           <div className="brand-actions">
-            <StatusCenter status={status} />
             <button type="button" className="icon-btn ghost column-toggle" title="收起文件夹列表" aria-label="收起文件夹列表" aria-controls="folder-column" aria-expanded onClick={() => setFolderColumnCollapsed(true)}>
               <PanelLeftClose size={17} />
             </button>
@@ -1058,7 +1068,7 @@ export function App() {
     <div className={classNames('app-shell', `mode-${mode}`, folderColumnCollapsed && 'folder-column-collapsed', noteColumnCollapsed && 'note-column-collapsed')}>
       {renderFolderColumn()}
       {renderNoteColumn()}
-      <main className="editor-column"><NoteEditor note={selectedNote} folders={folders} colorTags={colorTags} textTags={textTags} readonly={mode === 'trash' || !!selectedNote?.deleted_at} emptyTitle={mode === 'trash' ? '回收站' : 'SparkNote'} emptyText={mode === 'trash' ? '选择一篇已删除笔记查看内容，或点击“返回笔记”回到正常模式。' : '选择或新建一篇笔记，开始记录。'} onSaved={onNoteSaved} setStatus={setStatus} /></main>
+      <main className="editor-column"><NoteEditor note={selectedNote} folders={folders} colorTags={colorTags} textTags={textTags} status={status} readonly={mode === 'trash' || !!selectedNote?.deleted_at} emptyTitle={mode === 'trash' ? '回收站' : 'SparkNote'} emptyText={mode === 'trash' ? '选择一篇已删除笔记查看内容，或点击“返回笔记”回到正常模式。' : '选择或新建一篇笔记，开始记录。'} onSaved={onNoteSaved} setStatus={setStatus} /></main>
 
       {tagManagerOpen && <TagManager textTags={textTags} onClose={() => setTagManagerOpen(false)} onReload={async () => { await reloadTextTags(); await reloadAll(); }} setStatus={setStatus} />}
       {settingsOpen && <SettingsModal colorTags={colorTags} onClose={() => setSettingsOpen(false)} onReload={reloadAll} setStatus={setStatus} />}
