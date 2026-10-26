@@ -1,18 +1,3 @@
-export type ColorTag = {
-  id: string;
-  name: string;
-  color_value: string;
-  sort_order: number;
-};
-
-export type TextTag = {
-  id: string;
-  name: string;
-  usage_count?: number;
-  created_at?: string;
-  updated_at?: string;
-};
-
 export type Folder = {
   id: string;
   name: string;
@@ -21,9 +6,6 @@ export type Folder = {
   sort_order?: number;
   created_at: string;
   updated_at: string;
-  deleted_at?: string | null;
-  color_tags: ColorTag[];
-  text_tags: TextTag[];
 };
 
 export type Note = {
@@ -37,9 +19,6 @@ export type Note = {
   revision: number;
   created_at: string;
   updated_at: string;
-  deleted_at?: string | null;
-  color_tags: ColorTag[];
-  text_tags: TextTag[];
 };
 
 export type Backup = {
@@ -51,12 +30,4 @@ export type Backup = {
   checksum?: string;
   created_at: string;
 };
-
-export type StatusKind = 'ok' | 'busy' | 'warning' | 'error';
-
-export type StatusState = {
-  kind: StatusKind;
-  text: string;
-};
-
-export type Mode = 'normal' | 'search' | 'trash';
+export type StatusState = { kind: 'ok' | 'busy' | 'warning' | 'error'; text: string };

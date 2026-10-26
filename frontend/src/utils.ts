@@ -36,24 +36,11 @@ export function formatBytes(bytes?: number) {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
-export function draftKey(noteId: string) {
-  return `sparknote:draft:${noteId}`;
-}
-
-export function loadDraft(noteId: string) {
-  const raw = localStorage.getItem(draftKey(noteId));
-  if (!raw) return null;
+// Remove drafts written by older versions. Note content is no longer persisted
+// in browser storage; keep unrelated workspace preferences untouched.
+export function removeLegacyNoteDrafts() {
   try {
-    return JSON.parse(raw) as { title: string; content: string; saved_at: number };
-  } catch {
-    return null;
-  }
-}
-
-export function saveDraft(noteId: string, title: string, content: string) {
-  localStorage.setItem(draftKey(noteId), JSON.stringify({ title, content, saved_at: Date.now() }));
-}
-
-export function clearDraft(noteId: string) {
-  localStorage.removeItem(draftKey(noteId));
+    const keys = Object.keys(localStorage).filter(key => key.startsWith('sparknote:draft:'));
+    keys.forEach(key => localStorage.removeItem(key));
+  } catch { /* Storage access may be disabled by browser settings. */ }
 }

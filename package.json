@@ -14,6 +14,7 @@
     "preview:prod": "npm run build && node backend/src/server.js",
     "dev:backend": "npm run dev --prefix backend",
     "dev:frontend": "npm run dev --prefix frontend",
-    "deploy:local": "bash scripts/deploy-local.sh"
+    "deploy:local": "bash scripts/deploy-local.sh",
+    "test:api": "node scripts/test-api.mjs"
   }
 }

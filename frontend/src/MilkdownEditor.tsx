@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { EditorView } from '@codemirror/view';
 import { CodeMirrorBlock } from '@milkdown/components/code-block';
 import { Crepe, CrepeFeature } from '@milkdown/crepe';
+import type { RegisterEditorSync } from './useNoteSession';
 import '@milkdown/crepe/theme/common/style.css';
 import '@milkdown/crepe/theme/nord.css';
 
@@ -44,12 +45,13 @@ CodeMirrorBlock.TEARDOWN_DELAY = 2_147_483_647;
 
 type MilkdownEditorProps = {
   markdown: string;
+  registerEditorSync: RegisterEditorSync;
   readonly?: boolean;
   onChange: (markdown: string) => void;
   onUploadImage: (file: File) => Promise<string>;
 };
 
-export function MilkdownEditor({ markdown, readonly = false, onChange, onUploadImage }: MilkdownEditorProps) {
+export function MilkdownEditor({ markdown, readonly = false, onChange, onUploadImage, registerEditorSync }: MilkdownEditorProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const crepeRef = useRef<Crepe | null>(null);
   const onChangeRef = useRef(onChange);
@@ -69,12 +71,14 @@ export function MilkdownEditor({ markdown, readonly = false, onChange, onUploadI
 
     let disposed = false;
     let ready = false;
-    let focused = false;
+    let lastReportedMarkdown = '';
+    let unregisterSync: (() => void) | undefined;
     const uploadImage = (file: File) => onUploadImageRef.current(file);
     const crepe = new Crepe({
       root,
       defaultValue: markdown,
       featureConfigs: {
+        [CrepeFeature.Placeholder]: { text: '开始记录，输入 / 插入内容…' },
         [CrepeFeature.CodeMirror]: {
           theme: defaultCodeMirrorTheme,
           copyText: '复制',
@@ -86,20 +90,41 @@ export function MilkdownEditor({ markdown, readonly = false, onChange, onUploadI
       }
     }).setReadonly(readonly);
 
+    const publish = (nextMarkdown: string) => {
+      if (disposed || !ready || nextMarkdown === lastReportedMarkdown) return;
+      lastReportedMarkdown = nextMarkdown;
+      onChangeRef.current(nextMarkdown);
+    };
+    const sync = () => {
+      if (!disposed && ready) publish(crepe.getMarkdown());
+    };
+    // Keep changes flowing during continuous typing; Milkdown's own trailing
+    // debounce would otherwise wait indefinitely for a pause.
+    let inputTimer: number | undefined;
+    const onInput = () => {
+      inputTimer ??= window.setTimeout(() => {
+        inputTimer = undefined;
+        sync();
+      }, 200);
+    };
+    root.addEventListener('input', onInput);
     crepe.on(listener => {
-      listener.focus(() => {
-        focused = true;
-      });
-      listener.markdownUpdated((_, nextMarkdown) => {
-        if (disposed || !ready || !focused) return;
-        onChangeRef.current(nextMarkdown);
-      });
+      // Read the live document: a delayed listener payload may predate a manual
+      // sync performed by navigation or Ctrl+S.
+      listener.markdownUpdated(sync);
+      listener.blur(sync);
     });
 
     crepeRef.current = crepe;
     const creation = crepe.create();
     void creation.then(() => {
-      if (!disposed) ready = true;
+      if (!disposed) {
+        // Use the editor's normalized initial Markdown as the baseline. Merely
+        // opening or focusing a note must not count as an edit.
+        lastReportedMarkdown = crepe.getMarkdown();
+        ready = true;
+        unregisterSync = registerEditorSync(sync);
+      }
     });
     void creation.catch(error => {
       if (!disposed) console.error('Milkdown failed to create', error);
@@ -107,6 +132,9 @@ export function MilkdownEditor({ markdown, readonly = false, onChange, onUploadI
 
     return () => {
       disposed = true;
+      unregisterSync?.();
+      root.removeEventListener('input', onInput);
+      if (inputTimer !== undefined) window.clearTimeout(inputTimer);
       if (crepeRef.current === crepe) crepeRef.current = null;
       if (ready) {
         void crepe.destroy().catch(() => undefined);
@@ -114,7 +142,7 @@ export function MilkdownEditor({ markdown, readonly = false, onChange, onUploadI
         void creation.then(() => crepe.destroy()).catch(() => undefined);
       }
     };
-  }, []);
+  }, [registerEditorSync]);
 
   useEffect(() => {
     crepeRef.current?.setReadonly(readonly);
