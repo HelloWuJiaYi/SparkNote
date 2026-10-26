@@ -31,3 +31,15 @@ export type Backup = {
   created_at: string;
 };
 export type StatusState = { kind: 'ok' | 'busy' | 'warning' | 'error'; text: string };
+
+export type TodoPriority = 'low' | 'normal' | 'urgent';
+export type Todo = {
+  id: string;
+  text: string;
+  completed: boolean;
+  priority: TodoPriority;
+  sort_order: number;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};

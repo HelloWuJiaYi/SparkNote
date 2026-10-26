@@ -11,6 +11,7 @@ import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import Database from 'better-sqlite3';
 import archiver from 'archiver';
+import { listTodos, registerTodoRoutes } from './todos.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '..', '..');
@@ -347,7 +348,9 @@ function addDirectoryToArchive(archive, dir, dest) {
 function makeAllDownloadZip(zipPath) {
   return createZip(zipPath, archive => {
     const folders = db.prepare('SELECT * FROM folders WHERE deleted_at IS NULL ORDER BY is_default ASC, name ASC').all();
+    const todos = listTodos(db);
     const manifest = {
+      todo_count: todos.length,
       product: 'SparkNote',
       exported_at: nowIso(),
       folder_count: folders.length,
@@ -365,6 +368,10 @@ function makeAllDownloadZip(zipPath) {
       }
     }
 
+    archive.append(JSON.stringify(todos, null, 2), { name: 'SparkNote_Export/todos.json' });
+    const priorityNames = { low: '待办', normal: '一般', urgent: '紧急' };
+    const checklist = todos.map(task => '- [' + (task.completed ? 'x' : ' ') + '] ' + task.text.replace(/\r?\n/g, ' ') + ' · ' + priorityNames[task.priority]);
+    archive.append('# 待办清单\n\n' + checklist.join('\n') + '\n', { name: 'SparkNote_Export/todos.md' });
     archive.append(JSON.stringify(manifest, null, 2), { name: 'SparkNote_Export/manifest.json' });
     addDirectoryToArchive(archive, path.join(env.uploadDir, 'images'), 'SparkNote_Export/assets/images');
   });
@@ -446,6 +453,8 @@ app.get('/api/health', async () => ({
   time: nowIso(),
   db: dbPath
 }));
+
+registerTodoRoutes(app, db);
 
 app.get('/api/bootstrap', async () => ({ folders: getFolders() }));
 

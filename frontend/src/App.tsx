@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Files, Settings } from 'lucide-react';
+import { ListTodo, NotebookPen, Settings } from 'lucide-react';
 import { api } from './api';
 import type { Folder, Note, StatusState } from './types';
 import { FileExplorer, type DropTarget, type Item, type RenameTarget } from './FileExplorer';
 import { WorkspaceEditor } from './WorkspaceEditor';
+import { TodoWorkspace } from './TodoWorkspace';
 import { SettingsModal } from './SettingsModal';
 import { Dialog } from './ui';
 import { useNoteSession } from './useNoteSession';
@@ -22,6 +23,8 @@ function ordered<T extends { is_pinned: boolean; sort_order?: number; updated_at
 }
 
 export function App() {
+  const [workspace, setWorkspace] = useState<'notes' | 'todos'>(() => readStored<'notes' | 'todos'>('sparknote:workspace', 'notes') === 'todos' ? 'todos' : 'notes');
+  const [todoBusy, setTodoBusy] = useState(false);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [folderId, setFolderId] = useState('');
@@ -75,6 +78,7 @@ export function App() {
     })();
     return () => { active = false; resizeCleanup.current?.(); };
   }, []);
+  useEffect(() => { localStorage.setItem('sparknote:workspace', JSON.stringify(workspace)); }, [workspace]);
   useEffect(() => { localStorage.setItem('sparknote:expanded-folders', JSON.stringify(expanded)); }, [expanded]);
   useEffect(() => { localStorage.setItem('sparknote:explorer-collapsed', JSON.stringify(collapsed)); }, [collapsed]);
   useEffect(() => { localStorage.setItem('sparknote:explorer-width', JSON.stringify(width)); }, [width]);
@@ -97,6 +101,18 @@ export function App() {
     try { await action(); return true; }
     catch (error) { setStatus({ kind: 'error', text: (error as Error).message }); return false; }
     finally { locked.current = false; setBusy(false); }
+  };
+  const switchWorkspace = (next: 'notes' | 'todos') => {
+    if (todoBusy || busy) return;
+    if (next === workspace) { setSettingsOpen(false); setCollapsed(false); return; }
+    void run(async () => {
+      await session.flush();
+      if (next === 'notes' && session.current.current) {
+        const saved = await api.getNote(session.current.current.id);
+        session.open(saved); updateSummary(saved);
+      }
+      setWorkspace(next); setSettingsOpen(false); setCollapsed(false);
+    });
   };
   const reveal = (id: string) => setExpanded(ids => ids.includes(id) ? ids : [...ids, id]);
   const resetSearch = () => { setQuery(''); setSearchOpen(false); };
@@ -231,18 +247,22 @@ export function App() {
     const key = (event: KeyboardEvent) => {
       if (document.querySelector('[role="dialog"]')) return;
       if (!(event.ctrlKey || event.metaKey)) return;
-      if (event.key.toLowerCase() === 'n') { event.preventDefault(); void createNote(); }
-      if (event.key.toLowerCase() === 'k' && !(event.target as HTMLElement)?.closest('.milkdown')) { event.preventDefault(); setCollapsed(false); setSearchOpen(true); }
-      if (event.key.toLowerCase() === 's') { event.preventDefault(); void session.flush().catch(() => undefined); }
+      if (event.key.toLowerCase() === 'n') { event.preventDefault(); if (workspace === 'notes') void createNote(); else document.querySelector<HTMLInputElement>('[aria-label="新任务内容"]')?.focus(); }
+      if (event.key.toLowerCase() === 'k' && !(event.target as HTMLElement)?.closest('.milkdown')) { event.preventDefault(); if (workspace === 'notes') { setCollapsed(false); setSearchOpen(true); } else document.querySelector<HTMLInputElement>('[aria-label="查找待办"]')?.focus(); }
+      if (event.key.toLowerCase() === 's') { event.preventDefault(); if (workspace === 'notes') void session.flush().catch(() => undefined); }
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
   });
 
   return <div className={classNames('app-shell', collapsed && 'explorer-collapsed')} style={{ '--explorer-width': width + 'px' } as React.CSSProperties}>
-    <nav className="activity-bar" aria-label="功能"><button className={classNames('activity-button', !settingsOpen && 'active')} title="笔记" aria-label="笔记" aria-pressed={!settingsOpen} onClick={() => { setSettingsOpen(false); setCollapsed(false); }}><Files size={21} strokeWidth={1.6} /></button><div className="activity-spacer" /><button className={classNames('activity-button', settingsOpen && 'active')} title="设置" aria-label="设置" aria-pressed={settingsOpen} onClick={() => setSettingsOpen(true)}><Settings size={21} strokeWidth={1.6} /></button></nav>
-    {!collapsed && <FileExplorer folders={ordered(folders)} notes={ordered(notes)} expanded={expanded} selected={selected} activeNoteId={session.note?.id} rename={rename} busy={busy} searchOpen={searchOpen} query={query} results={results} searching={searching} onQuery={setQuery} onSearchToggle={() => { setQuery(''); setSearchOpen(value => !value); }} onCollapse={() => setCollapsed(true)} onToggle={folder => setExpanded(ids => ids.includes(folder.id) ? ids.filter(id => id !== folder.id) : [...ids, folder.id])} onCollapseAll={() => setExpanded([])} onSelect={item => { if (item.kind === 'folder') { setSelected(item); setFolderId(item.id); } else void openNote(item.id); }} onCreateFolder={() => void createFolder()} onCreateNote={id => void createNote(id)} onStartRename={setRename} onRename={commitRename} onCancelRename={() => setRename(null)} onDelete={askDelete} onPin={item => void pin(item)} onMove={showMove} onDrop={(item, target) => void dropItem(item, target)} />}
+    <nav className="activity-bar" aria-label="功能">
+      <button className={classNames('activity-button', workspace === 'notes' && !settingsOpen && 'active')} title="笔记" aria-label="笔记" aria-pressed={workspace === 'notes' && !settingsOpen} disabled={busy || todoBusy} onClick={() => switchWorkspace('notes')}><NotebookPen size={21} strokeWidth={1.6} /></button>
+      <button className={classNames('activity-button', workspace === 'todos' && !settingsOpen && 'active')} title="待办" aria-label="待办" aria-pressed={workspace === 'todos' && !settingsOpen} disabled={busy || todoBusy} onClick={() => switchWorkspace('todos')}><ListTodo size={21} strokeWidth={1.6} /></button>
+      <div className="activity-spacer" /><button className={classNames('activity-button', settingsOpen && 'active')} title="设置" aria-label="设置" aria-pressed={settingsOpen} disabled={busy || todoBusy} onClick={() => setSettingsOpen(true)}><Settings size={21} strokeWidth={1.6} /></button>
+    </nav>
+    {workspace === 'notes' && !collapsed && <FileExplorer folders={ordered(folders)} notes={ordered(notes)} expanded={expanded} selected={selected} activeNoteId={session.note?.id} rename={rename} busy={busy} searchOpen={searchOpen} query={query} results={results} searching={searching} onQuery={setQuery} onSearchToggle={() => { setQuery(''); setSearchOpen(value => !value); }} onCollapse={() => setCollapsed(true)} onToggle={folder => setExpanded(ids => ids.includes(folder.id) ? ids.filter(id => id !== folder.id) : [...ids, folder.id])} onCollapseAll={() => setExpanded([])} onSelect={item => { if (item.kind === 'folder') { setSelected(item); setFolderId(item.id); } else void openNote(item.id); }} onCreateFolder={() => void createFolder()} onCreateNote={id => void createNote(id)} onStartRename={setRename} onRename={commitRename} onCancelRename={() => setRename(null)} onDelete={askDelete} onPin={item => void pin(item)} onMove={showMove} onDrop={(item, target) => void dropItem(item, target)} />}
     {!collapsed && <div className="explorer-resizer" role="separator" aria-label="调整文件列表宽度" aria-orientation="vertical" aria-valuenow={width} aria-valuemin={220} aria-valuemax={480} tabIndex={0} onPointerDown={resize} onKeyDown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setWidth(value => Math.max(220, Math.min(480, value + (event.key === 'ArrowRight' ? 10 : -10)))); } }} />}
-    <WorkspaceEditor note={session.note} folderName={folders.find(folder => folder.id === session.note?.folder_id)?.name || ''} status={status} dirty={session.dirty} busy={busy} resetKey={resetKey} onChange={session.update} registerEditorSync={session.registerEditorSync} onUpload={upload} onImport={file => void importMarkdown(file)} onToggleExplorer={() => setCollapsed(value => !value)} onClose={() => void closeNote()} onDelete={() => session.note && askDelete({ kind: 'note', id: session.note.id })} onMove={() => session.note && showMove(session.note)} />
+    {workspace === 'notes' ? <WorkspaceEditor note={session.note} folderName={folders.find(folder => folder.id === session.note?.folder_id)?.name || ''} status={status} dirty={session.dirty} busy={busy} resetKey={resetKey} onChange={session.update} registerEditorSync={session.registerEditorSync} onUpload={upload} onImport={file => void importMarkdown(file)} onClose={() => void closeNote()} onDelete={() => session.note && askDelete({ kind: 'note', id: session.note.id })} onMove={() => session.note && showMove(session.note)} /> : <TodoWorkspace collapsed={collapsed} onCollapse={() => setCollapsed(true)} onBusyChange={setTodoBusy} />}
     {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} setStatus={setStatus} />}
     {deleting && <Dialog title={deleting.kind === 'folder' ? '删除文件夹' : '删除笔记'} onClose={() => { if (!busy) setDeleting(null); }}><p className="dialog-message">确定永久删除“{deleting.name}”{deleting.kind === 'folder' ? '及其中的 ' + deleting.noteIds.length + ' 篇笔记' : ''}？此操作无法撤销。</p><div className="modal-actions"><button className="secondary-btn" disabled={busy} onClick={() => setDeleting(null)}>取消</button><button className="danger-btn" disabled={busy} onClick={() => void deleteItem()}>{busy ? '删除中…' : '永久删除'}</button></div></Dialog>}
     {moving && <Dialog title="移动笔记" onClose={() => { if (!busy) setMoving(null); }}><label className="form-label">将“{unnamed(moving.title)}”移动到<select value={moveFolderId} onChange={event => setMoveFolderId(event.target.value)}>{folders.map(folder => <option value={folder.id} key={folder.id}>{folder.name}</option>)}</select></label><div className="modal-actions"><button className="secondary-btn" disabled={busy} onClick={() => setMoving(null)}>取消</button><button className="primary-btn" disabled={busy || moveFolderId === moving.folder_id} onClick={() => void confirmMove()}>移动</button></div></Dialog>}

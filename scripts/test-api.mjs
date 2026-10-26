@@ -5,6 +5,8 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
+import { createRequire } from 'node:module';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tempRoot = path.join(root, '.codex-tmp');
@@ -30,6 +32,35 @@ async function request(url, method = 'GET', body) {
   const response = await fetch(base + url, options);
   assert.equal(response.ok, true, method + ' ' + url + ': ' + await response.clone().text());
   return response.headers.get('content-type')?.includes('application/json') ? response.json() : response;
+}
+function zipEntry(buffer, name) {
+  let eocd = buffer.length - 22;
+  while (eocd >= 0 && buffer.readUInt32LE(eocd) !== 0x06054b50) eocd--;
+  assert(eocd >= 0, 'ZIP directory not found');
+  const count = buffer.readUInt16LE(eocd + 10);
+  let offset = buffer.readUInt32LE(eocd + 16);
+  for (let i = 0; i < count; i++) {
+    assert.equal(buffer.readUInt32LE(offset), 0x02014b50);
+    const method = buffer.readUInt16LE(offset + 10);
+    const size = buffer.readUInt32LE(offset + 20);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const extraLength = buffer.readUInt16LE(offset + 30);
+    const commentLength = buffer.readUInt16LE(offset + 32);
+    const local = buffer.readUInt32LE(offset + 42);
+    const current = buffer.subarray(offset + 46, offset + 46 + nameLength).toString();
+    if (current === name) {
+      const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
+      const compressed = buffer.subarray(start, start + size);
+      assert([0, 8].includes(method));
+      return method === 8 ? inflateRawSync(compressed) : compressed;
+    }
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  assert.fail('Missing ZIP entry: ' + name);
+}
+async function expectStatus(url, method, body, expected) {
+  const response = await fetch(base + url, { method, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  assert.equal(response.status, expected, await response.text());
 }
 try {
   let ready = false;
@@ -66,12 +97,56 @@ try {
   const imported = new FormData(); imported.append('file', new Blob(['# 导入正文\n\n![shared](' + image.public_url + ')'], { type: 'text/markdown' }), 'note.md');
   a = await request('/api/notes/' + a.id + '/import-md', 'POST', imported);
   assert.match(a.content, /导入正文/);
+  assert.deepEqual(await request('/api/todos'), []);
+  await expectStatus('/api/todos', 'POST', { text: '   ' }, 400);
+  await expectStatus('/api/todos', 'POST', { text: 'invalid', priority: 'highest' }, 400);
+  await expectStatus('/api/todos', 'POST', { text: 'x'.repeat(2001) }, 400);
+  let todoA = await request('/api/todos', 'POST', { text: '待办任务 A' });
+  const todoB = await request('/api/todos', 'POST', { text: '待办任务 B', priority: 'normal' });
+  assert.equal(todoA.priority, 'low'); assert.equal(todoA.completed, false);
+  todoA = await request('/api/todos/' + todoA.id, 'PATCH', { text: '修改后的待办', completed: true, priority: 'urgent', revision: todoA.revision });
+  assert.equal(todoA.text, '修改后的待办'); assert.equal(todoA.completed, true); assert.equal(todoA.priority, 'urgent');
+  assert.deepEqual((await request('/api/todos')).map(row => row.id), [todoA.id, todoB.id], 'Priority/completion must not implicitly reorder');
+  await expectStatus('/api/todos/' + todoA.id, 'PATCH', { text: 'stale', revision: 1 }, 409);
+  await expectStatus('/api/todos/' + todoA.id, 'PATCH', { text: 'missing revision' }, 400);
+  await expectStatus('/api/todos/' + todoA.id, 'PATCH', { text: '   ', revision: todoA.revision }, 400);
+  await expectStatus('/api/todos/' + todoA.id, 'PATCH', { priority: 'invalid', revision: todoA.revision }, 400);
+  const todoRevision = todoA.revision;
+  const sorted = await request('/api/todos/reorder', 'POST', { ids: [todoB.id, todoA.id] });
+  assert.deepEqual(sorted.map(row => row.id), [todoB.id, todoA.id]);
+  assert.equal(sorted.find(row => row.id === todoA.id).revision, todoRevision);
+  await expectStatus('/api/todos/reorder', 'POST', { ids: [todoA.id, todoA.id] }, 400);
+  await expectStatus('/api/todos/reorder', 'POST', { ids: [todoA.id] }, 409);
+  await expectStatus('/api/todos/reorder', 'POST', { ids: [todoA.id, 'unknown'] }, 409);
+  assert.deepEqual((await request('/api/todos')).map(row => row.id), [todoB.id, todoA.id], 'Invalid reorder must roll back');
+  todoA = await request('/api/todos/' + todoA.id, 'PATCH', { completed: false, revision: todoA.revision });
+  assert.equal(todoA.completed, false);
+  todoA = await request('/api/todos/' + todoA.id, 'PATCH', { completed: true, revision: todoA.revision });
+  await expectStatus('/api/todos/' + todoA.id + '?revision=1', 'DELETE', undefined, 409);
+  await expectStatus('/api/todos/' + todoA.id, 'DELETE', undefined, 400);
+  await request('/api/todos/' + todoB.id + '?revision=' + todoB.revision, 'DELETE');
+  await expectStatus('/api/todos/' + todoB.id + '?revision=' + todoB.revision, 'DELETE', undefined, 404);
+  assert.equal((await request('/api/todos')).length, 1);
   const backup = await request('/api/backups', 'POST');
   assert(backup.size_bytes > 0);
+  const backupBytes = Buffer.from(await (await request('/api/backups/' + backup.id + '/download')).arrayBuffer());
+  const backupDbPath = path.join(temp, 'restore-check.sqlite');
+  await fs.writeFile(backupDbPath, zipEntry(backupBytes, 'data/sparknote.sqlite'));
+  const require = createRequire(path.join(root, 'backend', 'package.json'));
+  const Database = require('better-sqlite3');
+  const restored = new Database(backupDbPath, { readonly: true });
+  try { assert.equal(restored.prepare('SELECT text FROM todos WHERE id = ?').get(todoA.id).text, todoA.text); }
+  finally { restored.close(); }
   assert.equal((await request('/api/backups')).length, 1);
   await request('/api/backups/' + backup.id, 'DELETE');
   assert.equal((await request('/api/backups')).length, 0);
-  assert.equal((await request('/api/download/all.zip')).headers.get('content-type'), 'application/zip');
+  const allDownload = await request('/api/download/all.zip');
+  assert.equal(allDownload.headers.get('content-type'), 'application/zip');
+  const exportBytes = Buffer.from(await allDownload.arrayBuffer());
+  const todoExport = JSON.parse(zipEntry(exportBytes, 'SparkNote_Export/todos.json').toString());
+  assert.equal(todoExport[0].id, todoA.id); assert.equal(todoExport[0].completed, true);
+  assert.match(zipEntry(exportBytes, 'SparkNote_Export/todos.md').toString(), /- \[x\] 修改后的待办/);
+  assert.equal(JSON.parse(zipEntry(exportBytes, 'SparkNote_Export/manifest.json').toString()).todo_count, 1);
   await request('/api/folders/' + first.id, 'DELETE');
   assert.equal((await fetch(base + '/api/notes/' + b.id)).status, 404, 'Nonempty folder deletion must remove its notes');
   assert.equal((await request('/api/folders')).some(folder => folder.id === first.id), false);
@@ -83,7 +158,7 @@ try {
   for (const folder of await request('/api/folders')) await request('/api/folders/' + folder.id, 'DELETE');
   const fallback = await request('/api/notes', 'POST', { title: '空空间中新建' });
   assert(fallback.folder_id);
-  console.log('PASS: tag/bin removal; list/detail; revisions; search; rename/move/order; import/export; backup; permanent deletion; shared images; empty workspace.');
+  console.log('PASS: tag/bin removal; list/detail; revisions; search; rename/move/order; import/export; backup; permanent deletion; shared images; empty workspace; todo CRUD/revisions/order/validation; todo backup restore/export.');
 } finally {
   child.kill(); await exited;
   const resolved = path.resolve(temp);

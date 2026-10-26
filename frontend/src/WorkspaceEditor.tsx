@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { FileDown, FileInput, FileText, PanelLeft, Pencil, X } from 'lucide-react';
+import { FileDown, FileInput, FileText, Pencil, X } from 'lucide-react';
 import { downloadUrl } from './api';
 import type { Note, StatusState } from './types';
 import { absoluteTime, unnamed } from './utils';
@@ -13,14 +13,14 @@ type Props = {
   onChange: (patch: Partial<Pick<Note, 'title' | 'content'>>) => void;
   registerEditorSync: RegisterEditorSync;
   onUpload: (file: File) => Promise<string>; onImport: (file: File) => void;
-  onToggleExplorer: () => void; onClose: () => void; onDelete: () => void; onMove: () => void;
+  onClose: () => void; onDelete: () => void; onMove: () => void;
 };
-export function WorkspaceEditor({ note, folderName, status, dirty, resetKey, busy, onChange, registerEditorSync, onUpload, onImport, onToggleExplorer, onClose, onDelete, onMove }: Props) {
+export function WorkspaceEditor({ note, folderName, status, dirty, resetKey, busy, onChange, registerEditorSync, onUpload, onImport, onClose, onDelete, onMove }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const count = note?.content.replace(/\s/g, '').length || 0;
   return <main className="workspace">
-    <div className="workspace-tabs"><button className="icon-btn sidebar-toggle" title="显示或隐藏文件列表" aria-label="显示或隐藏文件列表" onClick={onToggleExplorer}><PanelLeft size={18} /></button><div className="document-tab"><FileText size={15} /><span>{note ? unnamed(note.title) : '新标签页'}</span>{dirty && <span className="unsaved-dot" title="尚未保存" />}{note && <button className="icon-btn" aria-label="关闭当前笔记" onClick={onClose}><X size={14} /></button>}</div><div className="tabs-spacer" /></div>
+    <div className="workspace-tabs"><div className="document-tab"><FileText size={15} /><span>{note ? unnamed(note.title) : '新标签页'}</span>{dirty && <span className="unsaved-dot" title="尚未保存" />}{note && <button className="icon-btn" aria-label="关闭当前笔记" onClick={onClose}><X size={14} /></button>}</div><div className="tabs-spacer" /></div>
     <div className="workspace-toolbar"><div className="breadcrumb">{note ? <><span>{folderName}</span><span className="path-divider">/</span><span>{unnamed(note.title)}</span></> : <span>SparkNote</span>}</div>{note && <MenuButton><button onClick={() => titleRef.current?.focus()}><Pencil size={14} />重命名</button><button onClick={onMove}>移动到文件夹…</button><button onClick={() => fileRef.current?.click()}><FileInput size={14} />导入 Markdown</button><button onClick={() => downloadUrl('/api/notes/' + note.id + '/export.md')}><FileDown size={14} />导出 Markdown</button><button className="danger-text" onClick={onDelete}>删除笔记</button></MenuButton>}<input ref={fileRef} type="file" accept=".md,.markdown,text/markdown,text/plain" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) onImport(file); }} /></div>
     <div className="editor-scroll" key={note?.id || 'empty'}>{note ? <article className="document"><input ref={titleRef} className="document-title" aria-label="笔记标题" placeholder="未命名" value={note.title || ''} disabled={busy} onChange={event => onChange({ title: event.target.value })} /><React.Suspense fallback={<div className="editor-loading">正在打开笔记…</div>}><MilkdownEditor key={note.id + ':' + resetKey} markdown={note.content} readonly={busy} registerEditorSync={registerEditorSync} onUploadImage={onUpload} onChange={content => onChange({ content })} /></React.Suspense></article> : <div className="empty-workspace"><FileText size={38} strokeWidth={1.2} /><h1>属于你的笔记空间</h1><p>从左侧打开笔记，或创建一篇新笔记。</p><span>Ctrl + N 新建笔记 · Ctrl + K 搜索</span></div>}</div>
     <footer className="workspace-status"><StatusIndicator status={status} /><div>{note && <><span className="updated-at" title="最后更新">{absoluteTime(note.updated_at)}</span><span>{count.toLocaleString()} 个字符</span></>}</div></footer>

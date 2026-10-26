@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronsDownUp, ChevronDown, ChevronRight, FilePlus2, FileText, FolderPlus, PanelLeftClose, Search, Star, X } from 'lucide-react';
+import { ChevronsDownUp, ChevronDown, ChevronRight, FilePlus2, FileText, FolderPlus, NotebookPen, PanelLeftClose, Search, Star, X } from 'lucide-react';
 import type { Folder, Note } from './types';
 import { classNames, unnamed } from './utils';
 import { MenuButton } from './ui';
+import { useSortDragFeedback } from './useSortDragFeedback';
 
 export type Item = { kind: 'folder' | 'note'; id: string };
 export type RenameTarget = Item & { name: string };
@@ -38,6 +39,12 @@ export function FileExplorer(props: Props) {
   const [drag, setDrag] = useState<Item | null>(null);
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  useSortDragFeedback(!!drag, target => {
+    const row = target.closest<HTMLElement>('[data-tree-row]');
+    const key = row?.dataset.treeRow;
+    if (!drag || !key || key === drag.kind + ':' + drag.id) return false;
+    return !(drag.kind === 'folder' && key.startsWith('note:'));
+  }, () => setDrop(null), () => { setDrag(null); setDrop(null); });
   useEffect(() => { if (props.searchOpen) searchRef.current?.focus(); }, [props.searchOpen]);
   const isRenaming = (item: Item) => rename?.kind === item.kind && rename.id === item.id;
   const keyFor = (item: Item) => item.kind + ':' + item.id;
@@ -83,6 +90,6 @@ export function FileExplorer(props: Props) {
       const open = expanded.includes(folder.id);
       return <div className="tree-folder" key={folder.id}><div role="treeitem" aria-expanded={open} aria-selected={selectedRow(item)} tabIndex={0} data-tree-row={keyFor(item)} title={folder.name} className={classNames('tree-row folder-row', selectedRow(item) && 'active', drag?.id === folder.id && 'dragging', dropClass(item))} draggable={!isRenaming(item) && !busy} onDragStart={event => begin(event, item)} onDragOver={event => over(event, item)} onDrop={event => finish(event, item)} onDragEnd={() => { setDrag(null); setDrop(null); }} onClick={() => { if (!isRenaming(item)) { props.onSelect(item); props.onToggle(folder); } }} onKeyDown={event => keyboard(event, item, folder.name)} onContextMenu={event => { event.preventDefault(); event.currentTarget.querySelector<HTMLButtonElement>('.menu-wrap button')?.click(); }}><button className="folder-chevron" tabIndex={-1} aria-label={(open ? '收起 ' : '展开 ') + folder.name} onClick={event => { event.stopPropagation(); props.onToggle(folder); }}>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>{isRenaming(item) ? <NameInput key={keyFor(item)} target={rename!} onSave={props.onRename} onCancel={props.onCancelRename} /> : <span className="tree-label">{folder.name}</span>}{folder.is_pinned && <Star size={11} className="pin-icon" />}<MenuButton><button onClick={() => props.onCreateNote(folder.id)}>新建笔记</button><button onClick={() => props.onStartRename({ ...item, name: folder.name })}>重命名</button><button onClick={() => props.onPin(item)}>{folder.is_pinned ? '取消置顶' : '置顶'}</button><button className="danger-text" onClick={() => props.onDelete(item)}>删除</button></MenuButton></div>{open && <div role="group" className="folder-children">{children.map(note => renderNote(note))}{!children.length && <div className="tree-empty-folder">空文件夹</div>}</div>}</div>;
     })}{!folders.length && <p className="tree-empty">点击上方按钮创建文件夹或笔记</p>}</div>}</div>
-    <div className="explorer-footer"><span className="vault-mark">S</span><strong>SparkNote</strong><span>{notes.length} 篇笔记</span></div>
+    <div className="explorer-footer"><NotebookPen size={17} strokeWidth={1.5} aria-hidden="true" /><strong>SparkNote</strong><span>{notes.length} 篇笔记</span></div>
   </aside>;
 }
