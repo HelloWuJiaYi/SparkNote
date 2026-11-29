@@ -1,17 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { EditorView } from '@codemirror/view';
 import { CodeMirrorBlock } from '@milkdown/components/code-block';
 import { Crepe, CrepeFeature } from '@milkdown/crepe';
 import type { RegisterEditorSync } from './useNoteSession';
 import '@milkdown/crepe/theme/common/style.css';
-import '@milkdown/crepe/theme/nord.css';
-
-const defaultCodeMirrorTheme = EditorView.theme(
-  {
-    '.cm-content, .cm-content *': { fontWeight: '350' }
-  },
-  { dark: false }
-);
+import '@milkdown/crepe/theme/frame.css';
 
 const copyFeedbackTimers = new WeakMap<HTMLButtonElement, number>();
 
@@ -80,7 +72,6 @@ export function MilkdownEditor({ markdown, readonly = false, onChange, onUploadI
       featureConfigs: {
         [CrepeFeature.Placeholder]: { text: '开始记录，输入 / 插入内容…' },
         [CrepeFeature.CodeMirror]: {
-          theme: defaultCodeMirrorTheme,
           copyText: '复制',
           onCopy: showCopyFeedback
         },

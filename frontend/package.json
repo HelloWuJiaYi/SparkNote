@@ -10,9 +10,8 @@
     "preview": "node node_modules/vite/bin/vite.js preview --host 0.0.0.0"
   },
   "dependencies": {
-    "@codemirror/view": "^6.43.4",
-    "@milkdown/components": "^7.21.2",
-    "@milkdown/crepe": "^7.21.2",
+    "@milkdown/components": "^7.23.0",
+    "@milkdown/crepe": "^7.23.0",
     "@vitejs/plugin-react": "^4.3.4",
     "lucide-react": "^0.469.0",
     "react": "^19.0.0",

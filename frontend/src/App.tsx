@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ListTodo, NotebookPen, Settings } from 'lucide-react';
+import { ClipboardCheck, FileText, Settings } from 'lucide-react';
 import { api } from './api';
 import type { Folder, Note, StatusState } from './types';
 import { FileExplorer, type DropTarget, type Item, type RenameTarget } from './FileExplorer';
@@ -256,9 +256,9 @@ export function App() {
 
   return <div className={classNames('app-shell', collapsed && 'explorer-collapsed')} style={{ '--explorer-width': width + 'px' } as React.CSSProperties}>
     <nav className="activity-bar" aria-label="功能">
-      <button className={classNames('activity-button', workspace === 'notes' && !settingsOpen && 'active')} title="笔记" aria-label="笔记" aria-pressed={workspace === 'notes' && !settingsOpen} disabled={busy || todoBusy} onClick={() => switchWorkspace('notes')}><NotebookPen size={21} strokeWidth={1.6} /></button>
-      <button className={classNames('activity-button', workspace === 'todos' && !settingsOpen && 'active')} title="待办" aria-label="待办" aria-pressed={workspace === 'todos' && !settingsOpen} disabled={busy || todoBusy} onClick={() => switchWorkspace('todos')}><ListTodo size={21} strokeWidth={1.6} /></button>
-      <div className="activity-spacer" /><button className={classNames('activity-button', settingsOpen && 'active')} title="设置" aria-label="设置" aria-pressed={settingsOpen} disabled={busy || todoBusy} onClick={() => setSettingsOpen(true)}><Settings size={21} strokeWidth={1.6} /></button>
+      <button className={classNames('activity-button', workspace === 'notes' && !settingsOpen && 'active')} title="笔记" aria-label="笔记" aria-pressed={workspace === 'notes' && !settingsOpen} disabled={busy || todoBusy} onClick={() => switchWorkspace('notes')}><FileText aria-hidden="true" /></button>
+      <button className={classNames('activity-button', workspace === 'todos' && !settingsOpen && 'active')} title="待办" aria-label="待办" aria-pressed={workspace === 'todos' && !settingsOpen} disabled={busy || todoBusy} onClick={() => switchWorkspace('todos')}><ClipboardCheck aria-hidden="true" /></button>
+      <div className="activity-footer"><button className={classNames('activity-button', settingsOpen && 'active')} title="设置" aria-label="设置" aria-pressed={settingsOpen} disabled={busy || todoBusy} onClick={() => setSettingsOpen(true)}><Settings aria-hidden="true" /></button></div>
     </nav>
     {workspace === 'notes' && !collapsed && <FileExplorer folders={ordered(folders)} notes={ordered(notes)} expanded={expanded} selected={selected} activeNoteId={session.note?.id} rename={rename} busy={busy} searchOpen={searchOpen} query={query} results={results} searching={searching} onQuery={setQuery} onSearchToggle={() => { setQuery(''); setSearchOpen(value => !value); }} onCollapse={() => setCollapsed(true)} onToggle={folder => setExpanded(ids => ids.includes(folder.id) ? ids.filter(id => id !== folder.id) : [...ids, folder.id])} onCollapseAll={() => setExpanded([])} onSelect={item => { if (item.kind === 'folder') { setSelected(item); setFolderId(item.id); } else void openNote(item.id); }} onCreateFolder={() => void createFolder()} onCreateNote={id => void createNote(id)} onStartRename={setRename} onRename={commitRename} onCancelRename={() => setRename(null)} onDelete={askDelete} onPin={item => void pin(item)} onMove={showMove} onDrop={(item, target) => void dropItem(item, target)} />}
     {!collapsed && <div className="explorer-resizer" role="separator" aria-label="调整文件列表宽度" aria-orientation="vertical" aria-valuenow={width} aria-valuemin={220} aria-valuemax={480} tabIndex={0} onPointerDown={resize} onKeyDown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setWidth(value => Math.max(220, Math.min(480, value + (event.key === 'ArrowRight' ? 10 : -10)))); } }} />}
