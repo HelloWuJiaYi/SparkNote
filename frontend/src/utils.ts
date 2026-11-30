@@ -1,3 +1,18 @@
+import type { Folder } from './types';
+
+export const MAX_FOLDER_DEPTH = 3;
+
+export function folderPath(folders: ReadonlyMap<string, Folder>, id?: string | null) {
+  const path: Folder[] = [];
+  while (id && path.length < MAX_FOLDER_DEPTH) {
+    const folder = folders.get(id);
+    if (!folder) break;
+    path.push(folder);
+    id = folder.parent_id;
+  }
+  return path.reverse();
+}
+
 export function absoluteTime(iso?: string | null) {
   if (!iso) return '-';
   const d = new Date(iso);

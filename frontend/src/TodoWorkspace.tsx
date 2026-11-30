@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, CheckCheck, Circle, CircleCheck, GripVertical, ListTodo, LoaderCircle, PanelLeftClose, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, CheckCheck, Circle, CircleCheck, ClipboardCheck, GripVertical, ListTodo, LoaderCircle, PanelLeftClose, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { api } from './api';
 import type { StatusState, Todo, TodoPriority } from './types';
 import { classNames } from './utils';
@@ -114,10 +114,10 @@ export function TodoWorkspace({ collapsed, onCollapse, onBusyChange }: Props) {
         return <button key={view} className={classNames('todo-view', filter === view && 'active')} aria-pressed={filter === view} onClick={() => chooseFilter(view)}><Icon size={17} strokeWidth={1.6} /><span>{filterNames[view]}</span><small>{counts[view]}</small></button>;
       })}</nav>
       <div className="todo-sidebar-summary"><span>完成进度</span><strong>{tasks.length ? Math.round(completedCount / tasks.length * 100) : 0}%</strong><div className="todo-progress" role="progressbar" aria-label="任务完成进度" aria-valuenow={completedCount} aria-valuemin={0} aria-valuemax={Math.max(1, tasks.length)}><span style={{ width: (tasks.length ? completedCount / tasks.length * 100 : 0) + '%' }} /></div><p>{completedCount} / {tasks.length} 项已完成</p></div>
-      <div className="todo-sidebar-space" /><div className="explorer-footer"><ListTodo size={17} strokeWidth={1.5} /><strong>待办清单</strong><span>{tasks.length} 项任务</span></div>
+      <div className="todo-sidebar-space" /><div className="explorer-footer"><ClipboardCheck size={17} strokeWidth={1.5} aria-hidden="true" /><strong>待办清单</strong><span>{tasks.length} 项任务</span></div>
     </aside>}
     <main className="workspace todo-workspace">
-      <div className="workspace-tabs"><div className="document-tab"><ListTodo size={15} /><span>待办清单</span></div><div className="tabs-spacer" /></div>
+      <div className="workspace-tabs"><div className="document-tab active-tab"><ListTodo size={15} /><span>待办清单</span></div><div className="tabs-spacer" /></div>
       <div className="workspace-toolbar"><div className="breadcrumb"><span>待办</span><span className="path-divider">/</span><span>{filterNames[filter]}</span></div><button className="icon-btn" title="刷新任务" aria-label="刷新任务" disabled={busy} onClick={() => void refresh()}><RefreshCw size={15} className={loading ? 'spinning' : ''} /></button></div>
       <div className="editor-scroll"><section className="todo-content" aria-labelledby="todo-heading">
         <header className="todo-page-heading"><div><h1 id="todo-heading">{filterNames[filter]}</h1><p>{activeCount} 项待完成<span>·</span>{completedCount} 项已完成</p></div><span className="todo-heading-icon"><ListTodo size={30} strokeWidth={1.2} /></span></header>

@@ -1,6 +1,7 @@
 export type Folder = {
   id: string;
   name: string;
+  parent_id: string | null;
   is_default: boolean;
   is_pinned: boolean;
   sort_order?: number;
@@ -30,7 +31,7 @@ export type Backup = {
   checksum?: string;
   created_at: string;
 };
-export type StatusState = { kind: 'ok' | 'busy' | 'warning' | 'error'; text: string };
+export type StatusState = { kind: 'ok' | 'busy' | 'unsaved' | 'warning' | 'error'; text: string };
 
 export type TodoPriority = 'low' | 'normal' | 'urgent';
 export type Todo = {

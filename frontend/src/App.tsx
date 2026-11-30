@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ClipboardCheck, FileText, Settings } from 'lucide-react';
 import { api } from './api';
 import type { Folder, Note, StatusState } from './types';
@@ -8,7 +8,7 @@ import { TodoWorkspace } from './TodoWorkspace';
 import { SettingsModal } from './SettingsModal';
 import { Dialog } from './ui';
 import { useNoteSession } from './useNoteSession';
-import { classNames, unnamed } from './utils';
+import { classNames, folderPath, MAX_FOLDER_DEPTH, unnamed } from './utils';
 
 function readStored<T>(key: string, fallback: T): T {
   try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; }
@@ -28,13 +28,12 @@ export function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [folderId, setFolderId] = useState('');
-  const [selected, setSelected] = useState<Item | null>(null);
   const [expanded, setExpanded] = useState<string[]>(() => readStored('sparknote:expanded-folders', []));
   const [collapsed, setCollapsed] = useState(() => readStored('sparknote:explorer-collapsed', false));
   const [width, setWidth] = useState(() => Math.max(220, Math.min(480, Number(readStored('sparknote:explorer-width', 300)) || 300)));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rename, setRename] = useState<RenameTarget | null>(null);
-  const [deleting, setDeleting] = useState<(Item & { name: string; noteIds: string[] }) | null>(null);
+  const [deleting, setDeleting] = useState<(Item & { name: string; folderIds: string[]; noteIds: string[] }) | null>(null);
   const [moving, setMoving] = useState<Note | null>(null);
   const [moveFolderId, setMoveFolderId] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -44,6 +43,7 @@ export function App() {
   const [busy, setBusy] = useState(true);
   const [status, setStatus] = useState<StatusState>({ kind: 'busy', text: '正在加载…' });
   const [resetKey, setResetKey] = useState(0);
+  const foldersById = useMemo(() => new Map(folders.map(folder => [folder.id, folder])), [folders]);
   const locked = useRef(false);
   const resizeCleanup = useRef<(() => void) | null>(null);
   const updateSummary = (saved: Note) => {
@@ -64,14 +64,15 @@ export function App() {
       try {
         const [data, rows] = await Promise.all([api.bootstrap(), api.getNotes()]);
         if (!active) return;
-        setFolders(data.folders); setNotes(rows); setFolderId(data.folders[0]?.id || '');
+        setFolders(data.folders); setNotes(rows); setFolderId(data.folders.find(folder => folder.parent_id == null)?.id || '');
         const lastId = localStorage.getItem('sparknote:last-note');
         const previous = rows.find(note => note.id === lastId);
         if (previous) {
           const detail = await api.getNote(previous.id);
           if (!active) return;
-          session.open(detail); setSelected({ kind: 'note', id: detail.id }); setFolderId(detail.folder_id);
-          setExpanded(ids => ids.includes(detail.folder_id) ? ids : [...ids, detail.folder_id]);
+          session.open(detail); setFolderId(detail.folder_id);
+          const path = folderPath(new Map(data.folders.map(folder => [folder.id, folder])), detail.folder_id);
+          setExpanded(ids => [...new Set([...ids, ...path.map(folder => folder.id)])]);
         } else setStatus({ kind: 'ok', text: '已就绪' });
       } catch (error) { if (active) setStatus({ kind: 'error', text: (error as Error).message }); }
       finally { if (active) setBusy(false); }
@@ -114,23 +115,33 @@ export function App() {
       setWorkspace(next); setSettingsOpen(false); setCollapsed(false);
     });
   };
-  const reveal = (id: string) => setExpanded(ids => ids.includes(id) ? ids : [...ids, id]);
+  const reveal = (id: string) => {
+    const path = folderPath(foldersById, id);
+    setExpanded(ids => [...new Set([...ids, ...path.map(folder => folder.id)])]);
+  };
+  const toggleFolder = (folder: Folder) => {
+    setExpanded(ids => ids.includes(folder.id) ? ids.filter(id => id !== folder.id) : [...ids, folder.id]);
+  };
   const resetSearch = () => { setQuery(''); setSearchOpen(false); };
   const openNote = (id: string) => run(async () => {
     await session.flush();
     if (session.current.current?.id !== id) session.open(await api.getNote(id));
     const note = session.current.current!;
-    setSelected({ kind: 'note', id }); setFolderId(note.folder_id); reveal(note.folder_id);
+    setFolderId(note.folder_id); reveal(note.folder_id);
     if (window.innerWidth <= 700) setCollapsed(true);
   });
   const closeNote = () => run(async () => {
-    await session.flush(); session.open(null); setSelected(null); localStorage.removeItem('sparknote:last-note');
+    await session.flush(); session.open(null); localStorage.removeItem('sparknote:last-note');
   });
-  const createFolder = () => run(async () => {
+  const createFolder = (parentId: string | null = null) => run(async () => {
+    if (parentId && folderPath(foldersById, parentId).length >= MAX_FOLDER_DEPTH) throw new Error('文件夹最多支持三级');
     await session.flush(); resetSearch(); setCollapsed(false);
-    const folder = await api.createFolder(uniqueName('新文件夹', folders.map(row => row.name)));
-    setFolders(rows => [folder, ...rows]); setFolderId(folder.id); reveal(folder.id);
-    setSelected({ kind: 'folder', id: folder.id }); setRename({ kind: 'folder', id: folder.id, name: folder.name });
+    const siblingNames = folders.filter(row => (row.parent_id ?? null) === parentId).map(row => row.name);
+    const folder = await api.createFolder(uniqueName('新文件夹', siblingNames), parentId);
+    setFolders(rows => [folder, ...rows]); setFolderId(folder.id);
+    if (parentId) reveal(parentId);
+    setExpanded(ids => [...ids, folder.id]);
+    setRename({ kind: 'folder', id: folder.id, name: folder.name });
     setStatus({ kind: 'ok', text: '文件夹已创建' });
   });
   const createNote = (targetFolderId?: string) => run(async () => {
@@ -142,7 +153,7 @@ export function App() {
     const name = uniqueName('未命名', notes.filter(row => row.folder_id === target).map(row => unnamed(row.title)));
     const note = await api.createNote(target, name);
     updateSummary(note); session.open(note); setFolderId(target); reveal(target);
-    setSelected({ kind: 'note', id: note.id }); setRename({ kind: 'note', id: note.id, name });
+    setRename({ kind: 'note', id: note.id, name });
   });
   const commitRename = async (name: string) => {
     if (!rename) return true;
@@ -161,9 +172,12 @@ export function App() {
     });
   };
   const askDelete = (item: Item) => {
-    const name = item.kind === 'folder' ? folders.find(row => row.id === item.id)?.name : unnamed(notes.find(row => row.id === item.id)?.title);
-    const noteIds = item.kind === 'folder' ? notes.filter(row => row.folder_id === item.id).map(row => row.id) : [item.id];
-    setDeleting({ ...item, name: name || '未命名', noteIds });
+    const name = item.kind === 'folder' ? foldersById.get(item.id)?.name : unnamed(notes.find(row => row.id === item.id)?.title);
+    const folderIds = item.kind === 'folder' ? folders.filter(folder =>
+      folderPath(foldersById, folder.id).some(ancestor => ancestor.id === item.id)).map(folder => folder.id) : [];
+    const folderSet = new Set(folderIds);
+    const noteIds = item.kind === 'folder' ? notes.filter(row => folderSet.has(row.folder_id)).map(row => row.id) : [item.id];
+    setDeleting({ ...item, name: name || '未命名', folderIds, noteIds });
   };
   const deleteItem = () => run(async () => {
     if (!deleting) return;
@@ -172,12 +186,16 @@ export function App() {
     if (session.current.current && deleting.noteIds.includes(session.current.current.id)) {
       session.open(null); localStorage.removeItem('sparknote:last-note');
     }
-    setSelected(current => current && (current.id === deleting.id || deleting.noteIds.includes(current.id)) ? null : current);
+    const folderSet = new Set(deleting.folderIds);
+    const noteSet = new Set(deleting.noteIds);
     if (deleting.kind === 'folder') {
-      setFolders(rows => rows.filter(row => row.id !== deleting.id)); setExpanded(ids => ids.filter(id => id !== deleting.id));
-      if (folderId === deleting.id) setFolderId(folders.find(row => row.id !== deleting.id)?.id || '');
+      setFolders(rows => rows.filter(row => !folderSet.has(row.id)));
+      setExpanded(ids => ids.filter(id => !folderSet.has(id)));
+      if (folderSet.has(folderId)) {
+        setFolderId(foldersById.get(deleting.id)?.parent_id ?? folders.find(row => row.parent_id == null && !folderSet.has(row.id))?.id ?? '');
+      }
     }
-    setNotes(rows => rows.filter(row => !deleting.noteIds.includes(row.id)));
+    setNotes(rows => rows.filter(row => !noteSet.has(row.id)));
     setDeleting(null); setStatus({ kind: 'ok', text: '已永久删除' });
   });
   const pin = (item: Item) => run(async () => {
@@ -209,11 +227,14 @@ export function App() {
     await session.flush();
     if (item.id === target.id) return;
     if (item.kind === 'folder') {
-      const rows = ordered(folders);
-      if (rows.find(row => row.id === item.id)?.is_pinned !== rows.find(row => row.id === target.id)?.is_pinned) throw new Error('置顶文件夹只能在置顶区域内排序');
+      const source = foldersById.get(item.id);
+      const destination = foldersById.get(target.id);
+      if (!source || !destination || source.parent_id !== destination.parent_id) throw new Error('只能对同一目录下的文件夹排序');
+      if (source.is_pinned !== destination.is_pinned) throw new Error('置顶文件夹只能在置顶区域内排序');
+      const rows = ordered(folders.filter(folder => folder.parent_id === source.parent_id));
       const remaining = rows.filter(row => row.id !== item.id).map(row => row.id);
       remaining.splice(remaining.indexOf(target.id) + (target.position === 'after' ? 1 : 0), 0, item.id);
-      await api.reorderFolders(remaining);
+      await api.reorderFolders(remaining, source.parent_id);
     } else if (target.kind === 'folder') await moveNote(item.id, target.id);
     else {
       const targetNote = notes.find(note => note.id === target.id)!;
@@ -260,11 +281,29 @@ export function App() {
       <button className={classNames('activity-button', workspace === 'todos' && !settingsOpen && 'active')} title="待办" aria-label="待办" aria-pressed={workspace === 'todos' && !settingsOpen} disabled={busy || todoBusy} onClick={() => switchWorkspace('todos')}><ClipboardCheck aria-hidden="true" /></button>
       <div className="activity-footer"><button className={classNames('activity-button', settingsOpen && 'active')} title="设置" aria-label="设置" aria-pressed={settingsOpen} disabled={busy || todoBusy} onClick={() => setSettingsOpen(true)}><Settings aria-hidden="true" /></button></div>
     </nav>
-    {workspace === 'notes' && !collapsed && <FileExplorer folders={ordered(folders)} notes={ordered(notes)} expanded={expanded} selected={selected} activeNoteId={session.note?.id} rename={rename} busy={busy} searchOpen={searchOpen} query={query} results={results} searching={searching} onQuery={setQuery} onSearchToggle={() => { setQuery(''); setSearchOpen(value => !value); }} onCollapse={() => setCollapsed(true)} onToggle={folder => setExpanded(ids => ids.includes(folder.id) ? ids.filter(id => id !== folder.id) : [...ids, folder.id])} onCollapseAll={() => setExpanded([])} onSelect={item => { if (item.kind === 'folder') { setSelected(item); setFolderId(item.id); } else void openNote(item.id); }} onCreateFolder={() => void createFolder()} onCreateNote={id => void createNote(id)} onStartRename={setRename} onRename={commitRename} onCancelRename={() => setRename(null)} onDelete={askDelete} onPin={item => void pin(item)} onMove={showMove} onDrop={(item, target) => void dropItem(item, target)} />}
+    {workspace === 'notes' && !collapsed && <FileExplorer
+      folders={ordered(folders)} notes={ordered(notes)} expanded={expanded}
+      activeNoteId={session.note?.id} rename={rename} busy={busy} searchOpen={searchOpen}
+      query={query} results={results} searching={searching} onQuery={setQuery}
+      onSearchToggle={() => { setQuery(''); setSearchOpen(value => !value); }} onCollapse={() => setCollapsed(true)}
+      onToggle={toggleFolder}
+      onToggleAll={open => setExpanded(open ? folders.map(folder => folder.id) : [])}
+      onActivateFolder={folder => { setFolderId(folder.id); toggleFolder(folder); }}
+      onOpenNote={id => void openNote(id)}
+      onCreateFolder={id => void createFolder(id)} onCreateNote={id => void createNote(id)}
+      onStartRename={setRename} onRename={commitRename} onCancelRename={() => setRename(null)}
+      onDelete={askDelete} onPin={item => void pin(item)} onMove={showMove} onDrop={(item, target) => void dropItem(item, target)}
+    />}
     {!collapsed && <div className="explorer-resizer" role="separator" aria-label="调整文件列表宽度" aria-orientation="vertical" aria-valuenow={width} aria-valuemin={220} aria-valuemax={480} tabIndex={0} onPointerDown={resize} onKeyDown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setWidth(value => Math.max(220, Math.min(480, value + (event.key === 'ArrowRight' ? 10 : -10)))); } }} />}
-    {workspace === 'notes' ? <WorkspaceEditor note={session.note} folderName={folders.find(folder => folder.id === session.note?.folder_id)?.name || ''} status={status} dirty={session.dirty} busy={busy} resetKey={resetKey} onChange={session.update} registerEditorSync={session.registerEditorSync} onUpload={upload} onImport={file => void importMarkdown(file)} onClose={() => void closeNote()} onDelete={() => session.note && askDelete({ kind: 'note', id: session.note.id })} onMove={() => session.note && showMove(session.note)} /> : <TodoWorkspace collapsed={collapsed} onCollapse={() => setCollapsed(true)} onBusyChange={setTodoBusy} />}
+    {workspace === 'notes' ? <WorkspaceEditor note={session.note} folderPath={folderPath(foldersById, session.note?.folder_id)} status={status} dirty={session.dirty} busy={busy} resetKey={resetKey} onChange={session.update} registerEditorSync={session.registerEditorSync} onUpload={upload} onImport={file => void importMarkdown(file)} onClose={() => void closeNote()} onDelete={() => session.note && askDelete({ kind: 'note', id: session.note.id })} onMove={() => session.note && showMove(session.note)} /> : <TodoWorkspace collapsed={collapsed} onCollapse={() => setCollapsed(true)} onBusyChange={setTodoBusy} />}
     {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} setStatus={setStatus} />}
-    {deleting && <Dialog title={deleting.kind === 'folder' ? '删除文件夹' : '删除笔记'} onClose={() => { if (!busy) setDeleting(null); }}><p className="dialog-message">确定永久删除“{deleting.name}”{deleting.kind === 'folder' ? '及其中的 ' + deleting.noteIds.length + ' 篇笔记' : ''}？此操作无法撤销。</p><div className="modal-actions"><button className="secondary-btn" disabled={busy} onClick={() => setDeleting(null)}>取消</button><button className="danger-btn" disabled={busy} onClick={() => void deleteItem()}>{busy ? '删除中…' : '永久删除'}</button></div></Dialog>}
-    {moving && <Dialog title="移动笔记" onClose={() => { if (!busy) setMoving(null); }}><label className="form-label">将“{unnamed(moving.title)}”移动到<select value={moveFolderId} onChange={event => setMoveFolderId(event.target.value)}>{folders.map(folder => <option value={folder.id} key={folder.id}>{folder.name}</option>)}</select></label><div className="modal-actions"><button className="secondary-btn" disabled={busy} onClick={() => setMoving(null)}>取消</button><button className="primary-btn" disabled={busy || moveFolderId === moving.folder_id} onClick={() => void confirmMove()}>移动</button></div></Dialog>}
+    {deleting && <Dialog title={deleting.kind === 'folder' ? '删除文件夹' : '删除笔记'} onClose={() => { if (!busy) setDeleting(null); }}>
+      <p className="dialog-message">
+        确定永久删除“{deleting.name}”{deleting.kind === 'folder' &&
+          `及其中的 ${deleting.folderIds.length > 1 ? (deleting.folderIds.length - 1) + ' 个子文件夹和 ' : ''}${deleting.noteIds.length} 篇笔记`}？此操作无法撤销。
+      </p>
+      <div className="modal-actions"><button className="secondary-btn" disabled={busy} onClick={() => setDeleting(null)}>取消</button><button className="danger-btn" disabled={busy} onClick={() => void deleteItem()}>{busy ? '删除中…' : '永久删除'}</button></div>
+    </Dialog>}
+    {moving && <Dialog title="移动笔记" onClose={() => { if (!busy) setMoving(null); }}><label className="form-label">将“{unnamed(moving.title)}”移动到<select value={moveFolderId} onChange={event => setMoveFolderId(event.target.value)}>{folders.map(folder => <option value={folder.id} key={folder.id}>{folderPath(foldersById, folder.id).map(segment => segment.name).join(' / ')}</option>)}</select></label><div className="modal-actions"><button className="secondary-btn" disabled={busy} onClick={() => setMoving(null)}>取消</button><button className="primary-btn" disabled={busy || moveFolderId === moving.folder_id} onClick={() => void confirmMove()}>移动</button></div></Dialog>}
   </div>;
 }

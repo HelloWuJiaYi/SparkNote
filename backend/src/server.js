@@ -15,6 +15,7 @@ import { listTodos, registerTodoRoutes } from './todos.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '..', '..');
+const MAX_FOLDER_DEPTH = 3;
 
 function envPath(name, fallback) {
   const value = process.env[name];
@@ -73,6 +74,7 @@ function safeFileName(name) {
     .replace(/[\\/:*?"<>|]/g, '_')
     .replace(/\s+/g, ' ')
     .trim()
+    .replace(/^\.+$/, '_')
     .slice(0, 80) || 'untitled';
 }
 
@@ -155,9 +157,11 @@ function initDb() {
   `);
 
   ensureColumn('folders', 'sort_order', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('folders', 'parent_id', 'TEXT REFERENCES folders(id) ON DELETE CASCADE');
   ensureColumn('notes', 'sort_order', 'INTEGER NOT NULL DEFAULT 0');
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_folders_sort ON folders(sort_order);
+    CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_id);
     CREATE INDEX IF NOT EXISTS idx_notes_sort ON notes(folder_id, sort_order);
   `);
 
@@ -179,7 +183,7 @@ function getDefaultFolder() {
 
   const activeFolder = db.prepare(`
     SELECT * FROM folders
-    WHERE deleted_at IS NULL
+    WHERE deleted_at IS NULL AND parent_id IS NULL
     ORDER BY is_pinned DESC, sort_order ASC, updated_at DESC
     LIMIT 1
   `).get();
@@ -232,8 +236,9 @@ function updateNoteImageRefs(noteId, content) {
   }
 }
 
-function maybeDeleteUnusedImagesForNote(noteId) {
+function removeUnusedImageRecordsForNote(noteId) {
   const imageIds = db.prepare('SELECT image_id FROM note_images WHERE note_id = ?').all(noteId).map(r => r.image_id);
+  const paths = [];
   db.prepare('DELETE FROM note_images WHERE note_id = ?').run(noteId);
   const refCount = db.prepare(`
     SELECT COUNT(*) AS c
@@ -248,12 +253,17 @@ function maybeDeleteUnusedImagesForNote(noteId) {
     if (c === 0) {
       const img = imageById.get(imageId);
       if (img) {
-        try {
-          if (fs.existsSync(img.file_path)) fs.unlinkSync(img.file_path);
-        } catch {}
         delImage.run(imageId);
+        paths.push(img.file_path);
       }
     }
+  }
+  return paths;
+}
+
+function unlinkImageFiles(paths) {
+  for (const file of paths) {
+    try { fs.unlinkSync(file); } catch {}
   }
 }
 
@@ -348,6 +358,19 @@ function addDirectoryToArchive(archive, dir, dest) {
 function makeAllDownloadZip(zipPath) {
   return createZip(zipPath, archive => {
     const folders = db.prepare('SELECT * FROM folders WHERE deleted_at IS NULL ORDER BY is_default ASC, name ASC').all();
+    const foldersById = new Map(folders.map(folder => [folder.id, folder]));
+    const exportPaths = new Map();
+    const usedPaths = new Set();
+    function exportPath(folder) {
+      if (exportPaths.has(folder.id)) return exportPaths.get(folder.id);
+      const parent = foldersById.get(folder.parent_id);
+      const base = (parent ? exportPath(parent) + '/' : '') + safeFileName(folder.name);
+      let folderPath = base;
+      for (let suffix = 2; usedPaths.has(folderPath.toLowerCase()); suffix++) folderPath = base + '_' + suffix;
+      usedPaths.add(folderPath.toLowerCase());
+      exportPaths.set(folder.id, folderPath);
+      return folderPath;
+    }
     const todos = listTodos(db);
     const manifest = {
       todo_count: todos.length,
@@ -359,10 +382,11 @@ function makeAllDownloadZip(zipPath) {
     };
 
     for (const folder of folders) {
+      const folderName = exportPath(folder);
+      archive.append('', { name: `SparkNote_Export/notes/${folderName}/`, type: 'directory' });
       const notes = getNotes({ folderId: folder.id, includeContent: true });
       for (const note of notes) {
         manifest.note_count++;
-        const folderName = safeFileName(folder.name);
         const noteName = `${safeFileName(normalizeName(note.title, '未命名'))}_${note.id.slice(-6)}.md`;
         archive.append(markdownExportForNote(note), { name: `SparkNote_Export/notes/${folderName}/${noteName}` });
       }
@@ -399,6 +423,16 @@ function requireEntityExists(table, id) {
     throw err;
   }
   return row;
+}
+
+function validateFolderParent(parentId) {
+  if (parentId == null) return null;
+  if (typeof parentId !== 'string' || !parentId.trim()) {
+    throw Object.assign(new Error('无效的上级文件夹'), { statusCode: 400 });
+  }
+  const folder = requireEntityExists('folders', parentId);
+  if (folder.deleted_at) throw Object.assign(new Error('上级文件夹不存在'), { statusCode: 404 });
+  return folder.id;
 }
 
 const app = Fastify({
@@ -461,14 +495,27 @@ app.get('/api/bootstrap', async () => ({ folders: getFolders() }));
 app.get('/api/folders', async () => getFolders());
 
 app.post('/api/folders', async request => {
-  const t = nowIso();
-  const id = uid('folder');
-  const sortOrder = Date.now() * -1;
-  db.prepare(`
-    INSERT INTO folders (id, name, is_default, is_pinned, sort_order, created_at, updated_at)
-    VALUES (?, ?, 0, 0, ?, ?, ?)
-  `).run(id, normalizeName(request.body?.name, '新文件夹'), sortOrder, t, t);
-  return normalizeEntity(db.prepare('SELECT * FROM folders WHERE id = ?').get(id));
+  return db.transaction(() => {
+    const parentId = validateFolderParent(request.body?.parent_id);
+    if (parentId) {
+      const depth = db.prepare(`
+        WITH RECURSIVE ancestors(id, parent_id) AS (
+          SELECT id, parent_id FROM folders WHERE id = ?
+          UNION ALL
+          SELECT f.id, f.parent_id FROM folders f JOIN ancestors a ON f.id = a.parent_id
+        )
+        SELECT COUNT(*) FROM ancestors
+      `).pluck().get(parentId);
+      if (depth >= MAX_FOLDER_DEPTH) throw Object.assign(new Error('文件夹最多支持三级'), { statusCode: 400 });
+    }
+    const t = nowIso();
+    const id = uid('folder');
+    db.prepare(`
+      INSERT INTO folders (id, name, parent_id, is_default, is_pinned, sort_order, created_at, updated_at)
+      VALUES (?, ?, ?, 0, 0, ?, ?, ?)
+    `).run(id, normalizeName(request.body?.name, '新文件夹'), parentId, -Date.now(), t, t);
+    return normalizeEntity(requireEntityExists('folders', id));
+  }).immediate();
 });
 
 app.patch('/api/folders/:id', async request => {
@@ -488,12 +535,20 @@ app.patch('/api/folders/:id', async request => {
 
 app.post('/api/folders/reorder', async request => {
   const ids = Array.isArray(request.body?.ids) ? request.body.ids : [];
-  const t = nowIso();
-  const update = db.prepare('UPDATE folders SET sort_order = ?, updated_at = ? WHERE id = ?');
+  if (ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length) {
+    throw Object.assign(new Error('文件夹排序列表无效'), { statusCode: 400 });
+  }
   const tx = db.transaction(() => {
+    const parentId = validateFolderParent(request.body?.parent_id);
+    const siblings = new Set(db.prepare('SELECT id FROM folders WHERE parent_id IS ? AND deleted_at IS NULL').pluck().all(parentId));
+    if (ids.some(id => !siblings.has(id))) {
+      throw Object.assign(new Error('只能对同一目录下的文件夹排序'), { statusCode: 409 });
+    }
+    const t = nowIso();
+    const update = db.prepare('UPDATE folders SET sort_order = ?, updated_at = ? WHERE id = ?');
     ids.forEach((id, index) => update.run(index * 10, t, id));
   });
-  tx();
+  tx.immediate();
   return { ok: true };
 });
 
@@ -510,16 +565,26 @@ app.post('/api/folders/:id/unpin', async request => {
 });
 
 app.delete('/api/folders/:id', async request => {
-  const folder = requireEntityExists('folders', request.params.id);
-  const notes = db.prepare('SELECT id FROM notes WHERE folder_id = ?').all(folder.id);
   const tx = db.transaction(() => {
-    for (const note of notes) {
-      maybeDeleteUnusedImagesForNote(note.id);
-      db.prepare('DELETE FROM notes WHERE id = ?').run(note.id);
+    const folder = requireEntityExists('folders', request.params.id);
+    const noteIds = db.prepare(`
+      WITH RECURSIVE subtree(id) AS (
+        SELECT id FROM folders WHERE id = ?
+        UNION ALL
+        SELECT f.id FROM folders f JOIN subtree s ON f.parent_id = s.id
+      )
+      SELECT n.id FROM notes n JOIN subtree s ON n.folder_id = s.id
+    `).pluck().all(folder.id);
+    const deleteNote = db.prepare('DELETE FROM notes WHERE id = ?');
+    const paths = [];
+    for (const id of noteIds) {
+      for (const file of removeUnusedImageRecordsForNote(id)) paths.push(file);
+      deleteNote.run(id);
     }
     db.prepare('DELETE FROM folders WHERE id = ?').run(folder.id);
+    return paths;
   });
-  tx();
+  unlinkImageFiles(tx.immediate());
   return { ok: true };
 });
 
@@ -649,23 +714,30 @@ app.post('/api/notes/:id/move', async request => {
 });
 
 app.delete('/api/notes/:id', async request => {
-  const note = requireEntityExists('notes', request.params.id);
   const tx = db.transaction(() => {
-    maybeDeleteUnusedImagesForNote(note.id);
+    const note = requireEntityExists('notes', request.params.id);
+    const paths = removeUnusedImageRecordsForNote(note.id);
     db.prepare('DELETE FROM notes WHERE id = ?').run(note.id);
+    return paths;
   });
-  tx();
+  unlinkImageFiles(tx.immediate());
   return { ok: true };
 });
 
 app.get('/api/search', async request => {
   const like = quoteLike(String(request.query.q || '').trim());
   const rows = db.prepare(`
+    WITH RECURSIVE folder_paths(id, name, full_path) AS (
+      SELECT id, name, name FROM folders WHERE parent_id IS NULL AND deleted_at IS NULL
+      UNION ALL
+      SELECT f.id, f.name, p.full_path || ' / ' || f.name
+      FROM folders f JOIN folder_paths p ON f.parent_id = p.id WHERE f.deleted_at IS NULL
+    )
     SELECT n.id, n.folder_id, n.title, '' AS content, n.is_pinned, n.sort_order,
       n.revision, n.created_at, n.updated_at, f.name AS folder_name
-    FROM notes n JOIN folders f ON f.id = n.folder_id
-    WHERE n.deleted_at IS NULL AND f.deleted_at IS NULL
-      AND (lower(n.title) LIKE ? OR lower(n.content) LIKE ? OR lower(f.name) LIKE ?)
+    FROM notes n JOIN folder_paths f ON f.id = n.folder_id
+    WHERE n.deleted_at IS NULL
+      AND (lower(n.title) LIKE ? OR lower(n.content) LIKE ? OR lower(f.full_path) LIKE ?)
     ORDER BY n.is_pinned DESC, n.updated_at DESC LIMIT 200
   `).all(like, like, like);
   return rows.map(normalizeEntity);

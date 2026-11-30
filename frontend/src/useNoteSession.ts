@@ -79,7 +79,7 @@ export function useNoteSession(onSaved: (note: Note) => void, setStatus: (status
     setNote(next);
     setDirty(true);
     callbacks.current.onSaved(next);
-    callbacks.current.setStatus({ kind: 'warning', text: '尚未保存' });
+    callbacks.current.setStatus({ kind: 'unsaved', text: '尚未保存' });
   };
 
   useEffect(() => {
