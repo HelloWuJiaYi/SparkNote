@@ -157,6 +157,7 @@ button:where(:not(.milkdown *)) svg { flex-shrink: 0; }
 }
 
 /* Todo workspace follows the same quiet sidebar and white document surface. */
+.todo-workspace, .todo-edit-dialog { --todo-action-color: #383840; }
 .todo-sidebar-heading { margin: 30px 20px 10px; font-size: 11px; color: var(--muted); letter-spacing: .06em; }
 .todo-views { display: grid; gap: 5px; padding: 0 12px; }
 .todo-view { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 37px; padding: 7px 12px; border: 0; border-radius: 6px; background: transparent; text-align: left; color: var(--text-secondary); font-size: 14px; }
@@ -181,6 +182,18 @@ button:where(:not(.milkdown *)) svg { flex-shrink: 0; }
 .todo-create > svg { color: var(--muted); flex-shrink: 0; }
 .todo-create > input { flex: 1; width: 0; min-width: 0; padding: 5px 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 14px; }
 .todo-create .primary-btn { min-height: 31px; }
+:is(.todo-create, .todo-edit-dialog) .primary-btn {
+  background: var(--todo-action-color);
+  color: #fff;
+}
+:is(.todo-create, .todo-edit-dialog) .primary-btn:hover:not(:disabled) { background: #2c2c33; }
+.todo-edit-dialog .secondary-btn {
+  border-color: var(--line);
+  background: #e4e5e9;
+  color: var(--todo-action-color);
+}
+.todo-edit-dialog .secondary-btn:hover:not(:disabled) { background: #d9dbe0; }
+:is(.todo-create .primary-btn, .todo-edit-dialog .modal-actions button):focus-visible { outline-color: currentColor; }
 .todo-list-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin: 28px 0 12px; font-size: 12px; color: var(--muted); }
 .todo-search { display: flex; align-items: center; gap: 7px; height: 28px; color: var(--muted); }
 .todo-search input { width: 130px; border: 0; outline: 0; padding: 4px 0; color: var(--text); background: transparent; font-size: 12px; }
@@ -197,7 +210,7 @@ button:where(:not(.milkdown *)) svg { flex-shrink: 0; }
 .todo-drag:active { cursor: grabbing; }
 .todo-drag:hover:not(:disabled) { color: var(--text); }
 .todo-drag:disabled { cursor: default; opacity: .25; }
-.todo-checkbox { width: 17px; height: 17px; margin: 0; flex-shrink: 0; accent-color: var(--accent); cursor: pointer; }
+.todo-checkbox { width: 17px; height: 17px; margin: 0; flex-shrink: 0; accent-color: var(--todo-action-color); cursor: pointer; }
 .todo-checkbox:disabled { cursor: default; }
 .todo-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); font-size: 14px; line-height: 1.75; }
 .todo-row.completed .todo-text { color: var(--muted); text-decoration: line-through; }

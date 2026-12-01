@@ -32,7 +32,7 @@ function NameInput({ target, onSave, onCancel }: { target: RenameTarget; onSave:
     finishing.current = true;
     if (!await onSave(name.trim())) { finishing.current = false; ref.current?.focus(); }
   };
-  return <input ref={ref} className="tree-name-input" aria-label={target.kind === 'folder' ? '文件夹名称' : '笔记名称'} value={name} onChange={event => setName(event.target.value)} onClick={event => event.stopPropagation()} onBlur={() => void finish()} onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') { event.preventDefault(); void finish(); } if (event.key === 'Escape') { finishing.current = true; onCancel(); } }} />;
+  return <input ref={ref} name="item-name" className="tree-name-input" aria-label={target.kind === 'folder' ? '文件夹名称' : '笔记名称'} value={name} onChange={event => setName(event.target.value)} onClick={event => event.stopPropagation()} onBlur={() => void finish()} onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') { event.preventDefault(); void finish(); } if (event.key === 'Escape') { finishing.current = true; onCancel(); } }} />;
 }
 
 export function FileExplorer(props: Props) {
@@ -147,7 +147,7 @@ export function FileExplorer(props: Props) {
       <button className="icon-btn" title={toggleAllLabel} aria-label={toggleAllLabel} disabled={!roots.length || !!props.query.trim()} onClick={() => props.onToggleAll(!canCollapse)}>{canCollapse ? <ChevronsDownUp size={18} /> : <ChevronsUpDown size={18} />}</button>
       <button className={classNames('icon-btn', props.searchOpen && 'selected')} title="搜索笔记 (Ctrl+K)" aria-label="搜索笔记" onClick={props.onSearchToggle}><Search size={17} /></button>
     </div>
-    {props.searchOpen && <div className="explorer-search"><Search size={14} /><input ref={searchRef} aria-label="搜索内容" placeholder="搜索笔记…" value={props.query} onChange={event => props.onQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') props.onSearchToggle(); }} /><button className="icon-btn" aria-label="关闭搜索" onClick={props.onSearchToggle}><X size={14} /></button></div>}
+    {props.searchOpen && <div className="explorer-search"><Search size={14} /><input ref={searchRef} name="note-search" aria-label="搜索内容" placeholder="搜索笔记…" value={props.query} onChange={event => props.onQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') props.onSearchToggle(); }} /><button className="icon-btn" aria-label="关闭搜索" onClick={props.onSearchToggle}><X size={14} /></button></div>}
     <div className="explorer-scroll">
       {props.query.trim() ? <div role="list" aria-label="搜索结果">
         <div className="search-summary">{props.searching ? '搜索中…' : props.results.length + ' 篇笔记'}</div>

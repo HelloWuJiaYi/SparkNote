@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { CodeMirrorBlock } from '@milkdown/components/code-block';
 import { Crepe, CrepeFeature } from '@milkdown/crepe';
+import { htmlInteractivePlugins, insertHtmlInteractiveBlock } from './htmlInteractiveBlock';
 import type { RegisterEditorSync } from './useNoteSession';
 import '@milkdown/crepe/theme/common/style.css';
 import '@milkdown/crepe/theme/frame.css';
@@ -77,9 +78,19 @@ export function MilkdownEditor({ markdown, readonly = false, onChange, onUploadI
         },
         [CrepeFeature.ImageBlock]: {
           onUpload: uploadImage
+        },
+        [CrepeFeature.BlockEdit]: {
+          buildMenu: builder => {
+            builder.getGroup('advanced').addItem('html-interactive', {
+              label: 'HTML 交互块',
+              icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18m-11 4-2 2 2 2m4-4 2 2-2 2"/></svg>',
+              onRun: insertHtmlInteractiveBlock
+            });
+          }
         }
       }
     }).setReadonly(readonly);
+    crepe.editor.use(htmlInteractivePlugins);
 
     const publish = (nextMarkdown: string) => {
       if (disposed || !ready || nextMarkdown === lastReportedMarkdown) return;

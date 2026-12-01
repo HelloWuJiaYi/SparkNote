@@ -1,0 +1,143 @@
+.milkdown .html-interactive-block {
+  --html-interactive-background: var(--note-code-background, #282c34);
+  --html-interactive-focus: #a3bded;
+  --html-interactive-muted: #bac3d1;
+  position: relative;
+  margin: 4px 0;
+  min-width: 0;
+}
+
+.milkdown .html-interactive-block[data-mode='source'] {
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--html-interactive-background);
+}
+
+.milkdown .ProseMirror .html-interactive-block.ProseMirror-selectednode {
+  background: transparent;
+  outline: 1px solid var(--crepe-color-primary, #333);
+  outline-offset: 2px;
+}
+
+.milkdown .ProseMirror .html-interactive-block[data-mode='source'].ProseMirror-selectednode {
+  background: var(--html-interactive-background);
+}
+
+.milkdown .html-interactive-toolbar:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.milkdown .html-interactive-block[data-mode='preview'] > .html-interactive-toolbar:not([hidden]) {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  inset-block-start: 0;
+  margin: 0;
+  padding: 5px 8px;
+  background: var(--html-interactive-background);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Keep the hover target at the top edge so the preview controls stay reachable. */
+.milkdown .html-interactive-block[data-mode='preview'] > .html-interactive-toolbar:not([hidden])::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0;
+  height: 5px;
+  pointer-events: auto;
+}
+
+.milkdown .html-interactive-block[data-mode='preview'] > .html-interactive-toolbar:not([hidden]):is(:hover:not([data-wait-for-pointer]), :has(:focus-visible)) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .milkdown .html-interactive-block[data-mode='preview'] > .html-interactive-toolbar:not([hidden]) {
+    inset-inline-start: auto;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .milkdown .html-interactive-block[data-mode='preview'] > .html-interactive-toolbar:not([hidden])::after {
+    pointer-events: none;
+  }
+}
+
+.milkdown .html-interactive-toolbar button {
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--crepe-color-surface-low, #ededed);
+  color: var(--crepe-color-on-surface-variant, #4d4d4d);
+  font: 600 12px/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.milkdown .html-interactive-toolbar button:hover {
+  background: var(--crepe-color-hover, #eef0f3);
+}
+
+.milkdown .html-interactive-block[data-mode='preview'] .html-interactive-toolbar button {
+  border-radius: 0;
+}
+
+.milkdown .html-interactive-toolbar button:focus-visible {
+  outline: 2px solid var(--html-interactive-focus);
+  outline-offset: 2px;
+}
+
+.html-interactive-block .html-interactive-source {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 240px;
+  padding: 8px 10px;
+  resize: vertical;
+  border: 1px solid #49515f;
+  border-radius: 4px;
+  outline: none;
+  background: #23272e;
+  color: #e8ecf2;
+  color-scheme: dark;
+  /* Crepe hides the native caret on ProseMirror, which its textarea inherits. */
+  caret-color: #fff;
+  font: 400 14px/1.6 var(--crepe-font-code, monospace);
+  tab-size: 2;
+}
+
+.html-interactive-block .html-interactive-source:focus {
+  border-color: var(--html-interactive-focus);
+}
+
+.html-interactive-source::placeholder {
+  color: var(--html-interactive-muted);
+}
+
+.milkdown .ProseMirror .html-interactive-block .html-interactive-source::selection {
+  background: #476187;
+  color: #fff;
+}
+
+.html-interactive-block .html-interactive-source[hidden] {
+  display: none;
+}
+
+.html-interactive-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+}
+
+.milkdown .html-interactive-status {
+  margin-top: 8px;
+  color: var(--crepe-color-on-surface-variant, #4d4d4d);
+  font: 400 12px/1.5 system-ui, sans-serif;
+}

@@ -14,6 +14,7 @@ SparkNote 是一个轻量、私有部署的 Markdown 笔记系统，适合个人
 - 待办直接保存到服务器 SQLite，随完整备份与 ZIP 导出一并保存
 - 删除不可撤销。删除文件夹时会显示确认提示，并同时删除其子文件夹和笔记
 - Milkdown Crepe Markdown 编辑器
+- 支持在笔记正文中嵌入 HTML 交互块
 - 代码块语法高亮、语言选择、复制反馈和长代码滚动
 - 表格、列表、引用、链接、图片及常用 Markdown 格式
 - Markdown 导入、单篇导出和全部笔记 ZIP 下载
@@ -21,6 +22,20 @@ SparkNote 是一个轻量、私有部署的 Markdown 笔记系统，适合个人
 - SQLite 数据备份、下载和删除
 - 正文直接保存到服务器，支持自动保存、修订版本检查和切换前保存，不使用浏览器正文草稿缓存
 - 可选 HTTP Basic Auth
+
+## HTML 交互块
+
+在编辑器的空段落输入 `/HTML`，选择「HTML 交互块」，粘贴页面源码后点击「预览」。通过「编辑源码」可继续修改。内联 CSS、JavaScript 和本地表单控件可以在预览中运行，只读时仍可操作预览中的控件。
+
+导出的 Markdown 使用带版本标记的围栏保存源码。普通的 `html` 代码围栏用于展示源码。
+
+````markdown
+```html-interactive sparknote:v1
+<button onclick="this.textContent = '已点击'">点击试试</button>
+```
+````
+
+预览在沙盒 iframe 中运行，无法读取 SparkNote 的页面和存储。网络资源、常见网络请求、外部导航和表单提交均受限制。将展示所需的 CSS、JavaScript 和数据内联到源码中。
 
 ## 技术栈
 
